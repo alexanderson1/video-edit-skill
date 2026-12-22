@@ -1,131 +1,94 @@
 # Video Edit
-### A Claude Code Skill by [@tenfoldmarc](https://www.instagram.com/tenfoldmarc)
+### A Claude Code skill for cutting raw clips down to the speaker's lines
 
-Film your talking-head clips on your phone, drop them in a folder, type `/video-edit`, and Claude turns them into a finished Instagram reel. It picks your best take of every line, cuts the dead air, cuts you out of the background so words can sit behind your head, and applies a designed look with captions, motion graphics and sound. You never open an editor: you watch the result, say what you want changed, and it re-renders in about two minutes.
+Point it at a folder of raw clips, type `/video-edit`, and Claude cuts every clip down to the speaker's clean lines. It is built for coach videos where someone off camera says a line and the coach repeats it on a mic: only the louder voice is kept. The picture is only cut, never changed: no zooms, captions, grades or effects.
 
 ---
 
-## What It Does
+## What it does
 
-1. Finds your clips, makes contact sheets and transcribes every take with word-level timing.
-2. Rebuilds your script from your takes (you can repeat lines as many times as you want) and keeps the cleanest one of each, with zero dead air between sections.
-3. Cuts the reel straight from your original files, with sharp punch-ins from 4K for variety.
-4. Cuts you out of the background, so big words can sit behind your head.
-5. Applies one of three looks:
-   - **Bold:** kinetic words around you, the big ones behind your head.
-   - **Cool girl:** a warm grade with a yellow serif italic, and your own reels orbiting around you.
-   - **Cool dude:** a dark editorial grade with tiny spaced capitals and big serif words.
-6. Builds animated inserts in parallel with sub-agents: an app on screen behind you, your Instagram profile getting followed on your call to action, a file scrolling.
-7. Keeps everything inside the Instagram safe zone, checks every cut frame by frame, and hands you a phone-ready copy.
+1. Removes the gym noise from each clip's audio (optional voice isolator), so everything after works from clean sound.
+2. Transcribes every clip and marks each line as the loud voice on the mic or the quiet prompt, by loudness.
+3. Claude reads the transcripts, works out the script and keeps the last clean take of every line.
+4. Cuts each clip straight from the original, at its own size and frame rate, with no dead air between lines.
+5. Checks every finished edit: frames at each cut, the words of the edit against the script, and any quiet voice or long silence left in.
+6. Saves each edit as `<clip> - Edit.mp4` under `Edits/`, in the same folders as the source. The raw clips are never changed.
+
+```
+Lana/week8/day1.mov      ->   Lana/Edits/week8/day1 - Edit.mp4
+Lana/week8/day2.mov      ->   Lana/Edits/week8/day2 - Edit.mp4
+```
 
 ---
 
 ## Requirements
 
-- A Mac, a Windows 10/11 PC or a Linux computer. Apple Silicon Macs are fastest for the background cutout; on Windows and Linux that one step runs on the processor, so it takes longer.
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed and working
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 - [ffmpeg](https://ffmpeg.org)
-- [Node.js 22 or newer](https://nodejs.org)
-- Python 3.10 or newer ([python.org](https://www.python.org/downloads/))
-- Optional: an [Apify](https://apify.com) account (free tier works) to pull your reels and profile stats automatically
+- Python 3.10 or newer
 
-Don't worry about connecting these manually. On first run the skill checks your computer, figures out whether it's a Mac, a PC or Linux, and gives you the exact line to paste for anything that's missing.
+The skill is built first for a **Linux machine with an NVIDIA card** (an EC2 instance with a T4): there it transcribes on the GPU with Whisper `large-v3`, and the voice isolator takes about 15 seconds a clip. On a Mac or a Windows PC it works on the processor with a smaller model (`small.en`), which is slower and a little less accurate, and the isolator is slow.
 
-| | Mac | Windows (PowerShell) | Linux |
+| | Linux | Mac | Windows (PowerShell) |
 |---|---|---|---|
-| ffmpeg | `brew install ffmpeg` | `winget install --id Gyan.FFmpeg -e` | `sudo apt install ffmpeg` |
-| Node.js | `brew install node` | `winget install --id OpenJS.NodeJS.LTS -e` | [nodejs.org](https://nodejs.org) |
-| Python | `brew install python` | `winget install --id Python.Python.3.12 -e` | `sudo apt install python3 python3-venv` |
+| ffmpeg | `sudo apt install ffmpeg` | `brew install ffmpeg` | `winget install --id Gyan.FFmpeg -e` |
+| Python | `sudo apt install python3 python3-venv` | `brew install python` | `winget install --id Python.Python.3.12 -e` |
 
-**Windows support is new.** The skill was built and tested on a Mac, and Windows has not had that level of real-world testing yet. If something breaks on your PC, please [open an issue](https://github.com/tenfoldmarc/video-edit-skill/issues) with the error text and the `STATUS` lines the setup printed.
-
-**On Windows:** each line is one paste into PowerShell. After installing, close Claude Code completely and open it again, or it won't see the new programs. Git for Windows is optional (the skill works with or without it). On a Windows ARM laptop (Snapdragon), add `--architecture x64` to the Python line.
+On Linux the NVIDIA driver must be installed (`nvidia-smi` prints the card). The skill installs the CUDA libraries it needs into its own folder; nothing else on the machine changes.
 
 ---
 
 ## Install
 
-No terminal needed.
-
-### Step 1: Open Claude Code
-
-Open Claude Code: the Code tab in the Claude desktop app, or type `claude` in your terminal. (This skill renders video on your computer, so it needs Claude Code; a regular chat can't run it.)
-
-### Step 2: Paste this message
-
-Copy-paste this into the chat and hit Enter:
-
-```
-Install this skill for me: https://github.com/tenfoldmarc/video-edit-skill
-```
-
-Claude downloads the skill into your skills folder and tells you when it's ready. Takes a few seconds.
-
-### Step 3: Run the skill
-
-Type:
-
-```
-/video-edit
-```
-
-Hit Enter. On your first run, the skill asks your name, your Instagram handle and your favorite look, checks your tools and sets up everything it needs (about 2 minutes, once). Just follow the prompts.
-
-<details>
-<summary>Prefer the terminal? Manual install</summary>
-
-Open Terminal (Mac: `Command + Space`, type Terminal. Windows: Start menu, type PowerShell). Paste this one line and hit Enter (it needs [git](https://git-scm.com/downloads) installed):
+Copy this folder to `~/.claude/skills/video-edit` on the machine that will do the editing (for example with `git clone <your copy of this repo> ~/.claude/skills/video-edit`), then run the setup once:
 
 ```bash
-git clone https://github.com/tenfoldmarc/video-edit-skill "$HOME/.claude/skills/video-edit"
+python3 ~/.claude/skills/video-edit/scripts/setup.py --isolator
 ```
 
-Then type `claude` to open Claude Code and run `/video-edit`.
-</details>
+It prints a `STATUS` line per item and ends with `READY`. On the T4 it should say `whisper OK (large-v3 on the GPU ...)`. Leave out `--isolator` to skip the voice isolator; edits then keep the original audio. The first transcription downloads the Whisper model (about 3 GB for `large-v3`).
 
 ---
 
 ## Usage
 
-**Edit today's clips:**
 ```
-/video-edit I just dropped 5 clips in my downloads
+/video-edit Lana/week8
 ```
-Claude finds them, shows you which take it picked for each line, and sends you the finished reel.
+Edits every clip in the folder and its subfolders into `Lana/Edits/week8/`.
 
-**Name the look per section:**
 ```
-/video-edit use the cool girl look when I say "the cool girl aesthetic", cool dude after that, bold everywhere else
+/video-edit "Bayley/Weekly and Daily Videos" and save to Bayley/Edits
 ```
+A whole tree at once; the folders under `Edits/` match the source.
 
-**Give notes on a version:**
 ```
-the captions feel too small, the grain is too much, and cut the pause before "or you can get"
+the wk4day2 edit cuts off "sets" at the end of the third line
 ```
-It fixes exactly that and re-renders in about two minutes.
+Claude fixes that edit and cuts it again.
 
-Tips for filming: shoot vertical in 4K if your phone allows (punch-ins stay sharp), keep the camera still for each setup, and repeat a line until it feels right. The skill picks the best take.
+Running the steps by hand (`PY` is the `python` value in `.platform.json`):
+
+```bash
+PY scripts/isolate.py  "<folder>" --edits "<Edits>"
+PY scripts/ingest.py   "<folder>" --edits "<Edits>"
+# write work/<clip>/edl.json for each clip
+PY scripts/assemble.py "<Edits>"
+PY scripts/check_cuts.py "<Edits>"
+```
 
 ---
 
-## Updating
+## Tests
 
-Paste this into Claude:
-
-```
-Update the video-edit skill from https://github.com/tenfoldmarc/video-edit-skill
+```bash
+python3 -m unittest discover tests
 ```
 
-Or in Terminal / PowerShell: `git -C "$HOME/.claude/skills/video-edit" pull`
+These cover the loudness logic on synthetic audio, the `Edits/` layout and the per-machine choices by simulation. They do not prove the GPU path: only a run on the Linux machine does.
 
 ---
 
 ## Credits
 
-Built on [HyperFrames](https://github.com/heygen-com/hyperframes) (HTML-to-video rendering and background removal) and [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Fonts from Google Fonts (SIL Open Font License). Sound effects from Pixabay, downloaded on setup.
-
----
-
-## Built By
-
-[@tenfoldmarc](https://www.instagram.com/tenfoldmarc). Follow for daily AI automation walkthroughs, real systems, not theory.
+Based on the [video-edit skill](https://github.com/tenfoldmarc/video-edit-skill) by [@tenfoldmarc](https://www.instagram.com/tenfoldmarc), with its effects removed and the coach-video logic added. Uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and, optionally, Inworld's [Voice Isolator](https://github.com/inworld-ai/voice-isolator).

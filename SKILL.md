@@ -1,169 +1,141 @@
 ---
 name: video-edit
-description: "Turns raw 9:16 talking-head clips into a finished, premium Instagram reel end to end: picks the cleanest take of every line across your clips, cuts dead air, punches in from 4K, cuts you out of the background for words behind your head, applies one of three designed looks (bold kinetic words, cool girl, cool dude), builds animated UI inserts with parallel sub-agents, adds subtle sound design, and checks every cut frame by frame inside the Reels safe zone. Trigger with /video-edit or phrases like 'edit these clips', 'I dropped clips in my downloads', 'cut this into a reel', 'make this reel look fire'."
+description: "Cuts raw talking clips down to the speaker's clean lines, a whole folder at a time, with straight cuts only (no zooms, captions, effects or music). Built for coach videos (Lana, Sunni, Bayley, Cassie and similar) where someone off camera says a line and the coach repeats it on a mic: it keeps only the louder voice, picks the last clean take of every line, removes the prompt voice, bad takes and dead air, cleans gym noise from the audio, and saves each edit under Edits/ in the same folder structure as the source. Trigger with /video-edit or phrases like 'edit this folder', 'edit week 8', 'cut these coach clips', 'do the rest of the block', 'remove the prompt voice', 'fix this edit'."
 ---
 
 # /video-edit
 
-Raw clips in, finished reel out. The user never opens an editor: they review a phone copy and give notes; every
-round is a ~2 minute re-render.
+Request: $ARGUMENTS
 
-Read before building: `references/looks.md` (the three looks, exact values), `references/layout.md` (safe zone,
-placement, behind-head formula), `references/gotchas.md` (every trap already hit once). Read
-`references/overlays.md` when the script calls for an animated insert.
+A folder of raw clips in, one finished `<clip> - Edit.mp4` per clip out, under `Edits/` with the same folders as
+the source. The picture is only cut, never changed: no zoom, crop, captions, grades, inserts or sound effects.
 
-Works on macOS, Linux and Windows. setup.py detects the machine at the start of every run and every command below
-comes from that record, so never guess paths or shells: see "This machine" right after Step 0.
+In a typical clip someone off camera quietly says a line and the speaker repeats it on a lapel mic. The edit keeps
+only the speaker: the louder voice. The scripts tell the two voices apart by loudness and mark every line; you
+read the transcript and decide which takes stay. A clip with one voice works the same way (every line is the
+speaker's).
 
-## Step 0: First-time setup (runs once)
+Read `references/gotchas.md` before the first edit. `SK` is this skill's folder (the one holding this SKILL.md),
+as a full path.
 
-`SK` is this skill's folder (the one holding this SKILL.md), as a full path. Usually `~/.claude/skills/video-edit`;
-on Windows that is `C:/Users/<name>/.claude/skills/video-edit`.
+## Step 0: Setup (every run, a few seconds)
 
-Look for `SK/config.json`.
+Run the setup script with whichever Python the machine has. Try in order until one prints STATUS lines:
+`python3 "SK/scripts/setup.py"`, then `python "SK/scripts/setup.py"`, then `py -3 "SK/scripts/setup.py"`.
+It only checks, installs what is missing into the skill's own folder, and prints READY.
 
-**If it exists:** load it (name, instagram handle, default look, folders), run the setup script exactly as in
-step 3 below (a few seconds: it only checks, and repairs the environment after an update), read "This machine",
-and go to Step 1 once it prints READY.
+- ffmpeg or Python MISSING: the line ends with the exact fix for this machine. Give it to the user and stop.
+- `whisper GPU TEST FAILED`: it still works, on the CPU with a smaller model. Tell the user; the line says what to check.
+- `voice isolator NOT INSTALLED`: optional. Ask once whether to install it (`setup.py --isolator`, several
+  minutes); without it the edits keep the original audio.
 
-**If it does not exist:**
-1. Say: "Welcome to /video-edit! Let's get you set up. This takes about 2 minutes and only happens once."
-2. Ask, in one message:
-   - Your name (used on your Instagram profile insert)
-   - Your Instagram handle (for your profile insert and to pull your reels for the orbit effect)
-   - Default look: **bold** (kinetic words behind your head), **cool girl** (warm, yellow serif italic, your reels
-     orbiting you) or **cool dude** (dark editorial, tracked caps + serif). Offer bold if they are unsure.
-   - Where your raw clips usually land (default `~/Downloads`) and where projects should live (default `~/reel-edits`)
-3. Run the setup script with whichever Python the machine has. Try these in order until one prints STATUS lines:
-   `python3 "SK/scripts/setup.py"`, then `python "SK/scripts/setup.py"`, then `py -3 "SK/scripts/setup.py"`.
-   (On Windows `python3` is often a Microsoft Store stub that prints "Python was not found": just try the next one.)
-   None of them runs: Python is missing. Give the fix for their system and stop (Windows:
-   `winget install --id Python.Python.3.12 -e`, Mac: `brew install python`, Linux: `sudo apt install python3 python3-venv`).
-   Then read the STATUS lines:
-   - ffmpeg / node / python venv MISSING: the line ends with the exact fix for THIS machine (winget on Windows,
-     brew on Mac, apt on Linux). Give it to the user and stop until the script prints READY.
-   - Windows: the user pastes the winget lines into their own PowerShell window (winget asks them to agree to its
-     terms the first time), then quits Claude Code completely and reopens it, or the new programs are not found.
-   - The script downloads the 6 sound effects itself. If it still reports them MISSING (offline), that is optional:
-     the reel just has no SFX until they are added.
-4. Optional, Apify (pulls reels and profile stats automatically): try a simple Apify MCP call. If it is not
-   connected, say it is optional and how to add it:
-   1. Create a free account at https://apify.com and copy the API token from Settings > API & Integrations.
-   2. In a terminal, paste this one line with the token in place of YOUR_TOKEN:
-      `claude mcp add apify -e APIFY_TOKEN=YOUR_TOKEN -- npx -y @apify/actors-mcp-server`
-      (heads up: Claude Code stores the token in plain text in `~/.claude.json`; keep that file private).
-   3. Reopen Claude and run /video-edit again.
-   Without Apify, the skill asks them to drop their reel files into the project instead.
-5. Save `SK/config.json` (no secrets, ever):
-   ```json
-   {"name": "...", "instagram": "handle-without-@", "defaultLook": "bold", "clipsDir": "~/Downloads",
-    "projectsDir": "~/reel-edits", "setupComplete": true, "setupDate": "YYYY-MM-DD"}
-   ```
-6. Say: "Setup complete! Running /video-edit now..." and continue.
+Then read `SK/.platform.json`:
+- `PY` = its `python` value: the skill's own Python. Run EVERY script below with it, never a bare `python3`.
+- `whisper`: the model chosen for this machine (`large-v3` on an NVIDIA card with 8 GB or more, such as the T4
+  this skill mainly runs on; `small.en` on a CPU).
 
-## This machine (read on every run)
-
-Read `SK/.platform.json`, written by setup.py. It records the OS (`os`: macos, linux or windows), the CPU and the
-exact commands for this computer:
-- `PY` = its `python` value: the skill's own Python (`.venv/bin/python` on Mac and Linux,
-  `.venv/Scripts/python.exe` on Windows). Run EVERY Python script of this skill with it, never a bare `python3`.
-- `HF` = `PY "SK/scripts/hf.py"`: starts the pinned HyperFrames (`npx --yes hyperframes@0.8.34 ...`) with the
-  right Node on any OS. No `nvm use`, no `npx.cmd` trouble.
-- `cutout`: `CoreML` (Apple Silicon) or `CPU` (Windows, Linux, Intel Macs: no GPU help, so the cutout step is the
-  slow one; say so, run it in the background and keep building).
-
-setup.py rewrites this file on every run (Step 0), so it is always current. File missing, or `PY` no longer
-exists: setup did not run or did not reach READY; run it as in Step 0.3 and follow its fix.
-
-One command style that works in zsh, bash, Git Bash and PowerShell:
-- Full paths in double quotes with forward slashes (fine on Windows too): `"PY" "SK/scripts/ingest.py" "<project>"`.
-- In PowerShell (Windows without Git for Windows, or whenever the PowerShell tool is the one you have) put `&` in
-  front: `& "PY" "SK/scripts/ingest.py" "<project>"`.
-- One command per call. No `&&`, no `VAR=1 command`, no `~` inside arguments, no `source`, no `zsh`.
-- `ffmpeg` and `ffprobe` are on PATH on every OS (setup checks it), so one-off ffmpeg commands are the same everywhere.
+Commands: full paths in double quotes, one command per call. In PowerShell put `&` in front.
 
 ## Hard rules
-1. Everything inside the Reels safe zone: top 220, bottom 450 (nothing below y 1470), sides 35, right 100 from y 1155.
-2. Never cover the face with text or cards. Behind-head words show at least ~70% of each letter.
-3. Captions say what was actually said: fix Whisper's mishearings of names and keywords ("Claude" often comes out
-   as "cloud"/"claws", "skill" as "scale"). No em dashes in on-screen text.
-4. Sound effects subtle (template `SFX_GAIN = 0.75` of the base volumes), never louder than the voice.
-5. Credit other creators on screen (@handle) whenever their reels appear. Real numbers on the user's own profile;
-   anything else (commenters, chat history) is a generic placeholder, never a real person, never fabricated proof.
-6. Prove cuts from the final render, not from snapshots.
-7. Never delete the user's files. Originals are read, never modified.
+1. Never change, move or delete a raw clip. Everything is written under `Edits/`.
+2. Straight cuts only. Nothing is added to the picture or the sound.
+3. Only the louder voice stays. No prompt, no chat, no swearing, no fluffed takes.
+4. Prove every edit from the finished file (step 5), every clip of a batch, not just the first.
+5. A clip you are unsure about is reported, not silently skipped or guessed.
 
 ## Workflow
 
-### 1. Intake
-- Clips: the files the user names, else the newest video files in `clipsDir`. Create `<projectsDir>/<short-slug>/`.
-  (`~` in config.json is the user's home folder, `C:/Users/<name>` on Windows. The skill's scripts expand it.)
-- Reference links (IG reels, Pinterest pins) for a style: download them and look at frames before designing anything
-  (see overlays.md for how to fetch them).
+`<FOLDER>` is the folder of raw clips (all its subfolders are included; any `Edits` folder is skipped).
+`<EDITS>` is where edits go. Leave `--edits` out and it is an `Edits` folder beside `<FOLDER>`:
+`Lana/week8` -> `Lana/Edits/week8/`. Pass `--edits "<TOP>/Edits"` when the layout is deeper
+(`Bayley/Weekly and Daily Videos/week 4` with `--edits "Bayley/Edits"` -> `Bayley/Edits/Weekly and Daily Videos/week 4/`).
+Use the SAME `--edits` for steps 1 and 2. If the folder is missing or holds no clips, ask.
 
-### 2. Ingest
+### 1. Isolate the voices (skip when the isolator is not installed)
 ```bash
-PY SK/scripts/ingest.py <project> <clips or folder> [--newest 5]
+PY SK/scripts/isolate.py "<FOLDER>" [--edits "<EDITS>"]
 ```
-Look at `work/sheets.jpg` (setups and angles) and read `transcript.txt` (per-clip lines, words with times, speech map).
+Removes the gym noise from every clip's audio first, so the transcript and the cut points come from clean sound,
+and the edit gets that sound. Run it in the background on a big folder and wait for it before step 2.
+`ISOLATOR MISSING` (exit code 2): carry on; everything then uses the original audio. Say so in the report.
 
-### 3. Pick takes -> `<project>/edl.json`
-- Rebuild the script from the takes: people repeat a line until it lands. Use the LAST complete clean take unless
-  the user says otherwise ("the better section starts at 0:47" means one continuous take from there).
-- In/out points from the speech map: start ~0.05-0.07s before the first word, end at the silence start after the
-  last word. Kill dead air between sections; confirm short pauses with silencedetect before trimming (Whisper can
-  invent a leading word at a cut).
-- Two segments in a row from the same angle: punch one in (zoom 1.3-1.9 from the 4K original, cx/cy on the chest).
-- Unsure words (keyword, CTA trigger): re-transcribe that snippet with medium.en and a prompt containing the names.
-- Format: `[{"id": "hook", "clip": "c1", "in": 12.66, "out": 15.72, "zoom": 1.0, "cx": 0.5, "cy": 0.5, "line": "..."}]`
-- Post the EDL to the user as a short table (line, clip, look per section) and keep going; do not wait.
-
-### 4. Assemble, transcribe, cut out
+### 2. Transcribe and label the voices
 ```bash
-PY SK/scripts/assemble.py <project>                 # aroll.mp4 clean 30fps CFR + segments.json with exact frames
-PY SK/scripts/transcribe_cut.py <project> "<names and keywords in the script>"
-PY SK/scripts/cutout.py <project>                   # run in background; asserts cutout frames == aroll frames
-PY SK/scripts/headpos.py <project>                  # after the cutout: head/body position per segment
+PY SK/scripts/ingest.py "<FOLDER>" [--edits "<EDITS>"] [--prompt "names and terms: RDLs, hip thrusts, Lana"]
 ```
-One cutout at a time (about 1.5 GB of RAM). It prints a progress line every 30 seconds.
+Run it in the background on a big folder and start reading transcripts as they appear. It prints one line per
+clip. Act on its flags:
+- `NEARLY EMPTY`: mention the clip, do not edit it.
+- `voices close in loudness` (under 6 dB): the M/p labels are weak for this clip; go by the words.
+- `one voice only`: no prompt was found by loudness; every line is marked M.
+- A clip that already has a transcript is skipped. Footage re-uploaded under the same names needs `--redo`.
 
-### 5. Inserts in parallel (as soon as the EDL is locked)
-For each animated insert the script calls for (an app on screen, the profile follow on the CTA, a file scroll),
-spawn a sub-agent in the background with the brief template in `references/overlays.md`: fixed size, fixed
-duration, beats locked to the word times, transparent webm out. Keep building the main edit while they work.
+For each clip, read `<EDITS>/<same folders>/work/<clip>/transcript.txt`:
+- **lines**: time, speaker (`M` = loud voice on the mic, `p` = quiet prompt), loudness, text.
+- **voice map**: who speaks when, measured from the audio. Trust these times over the word times.
+- **pauses**: where a cut can go.
+- **script**: what the quiet voice says, heard with the loud voice muted. This is the script's wording.
 
-### 6. Build
-Copy `SK/assets/template/` into the project (build.py, hyperframes.json, package.json, assets/fonts, assets/sfx),
-then adapt build.py. It is the finished build of a real reel: keep the machinery, rewrite the content (its
-docstring lists which is which).
-- Which look where: `defaultLook` for the whole reel; a line that names a look switches its section.
-- Orbit and profile grid use the user's own reels (overlays.md: Apify post scraper with their handle, or files they
-  drop into `assets/reels/`).
-- Iterate from the project folder: `HF lint` (0 errors), then `PY build.py --safe`, then
-  `HF snapshot --at <10-20 moments> --no-end --describe false`. Read the contact sheets, fix layout, readability
-  and safe zone. (`HF` picks the right Node by itself, so there is no `nvm use`.)
-  A build.py copied from an older version of this skill ignores `--safe`: if the red guide is missing from the
-  snapshots, build that project the old way, `SAFE=1 "PY" build.py` (such projects only exist on Mac and Linux).
+### 3. Pick takes -> `work/<clip>/edl.json`
+Work out the script (from the `p` lines and the script pass), then keep the speaker's LAST complete, clean take
+of each script line. Only `M` lines are candidates.
 
-### 7. Render and QA
+```json
+[{"id": "s1", "in": 12.24, "out": 15.14, "line": "Today we've got RDLs and hamstring curls."}]
+```
+- `in`: about 0.06 s before the start of the `M` stretch in the voice map. `out`: its end, or up to 0.05 s after.
+  assemble.py makes the end wait for a trailing "s" or "t" by itself.
+- Said in pieces: one segment per piece, all of them kept. A retake replaces every earlier take of that line.
+- When the prompt corrects itself ("I should say..."), the corrected line is the script.
+- A quiet bit straight after the speaker with no pause is usually the speaker trailing off, not the prompt: keep it.
+- When unsure where a line ends, keep more. A little dead air is better than a clipped word.
+- `line` is the wording as the script has it ("RDLs", not "Fardios"): step 5 compares against it.
+- Unclear who is speaking? Look before deciding:
+  ```bash
+  PY SK/scripts/listen.py map "<clip or voice.wav>" 12 18              # loudness every 50 ms
+  PY SK/scripts/listen.py text "<clip or voice.wav>" 12.2-13.4 14.9-17   # what is said in those slices
+  ```
+Write the EDL for every clip of the folder, then cut them all in one go.
+
+### 4. Cut
 ```bash
-PY build.py           # without --safe
-HF render -o renders/<slug>-vN.mp4 --quality high      # ~1.5-2 min for a 25s reel on Apple Silicon
-PY SK/scripts/check_cuts.py <project> renders/<slug>-vN.mp4 --phone
+PY SK/scripts/assemble.py "<EDITS>" [--res 1080]
 ```
-Look at `work/cut_check.jpg`: every after-cut frame shows the new shot cleanly. Check audio peaks (`volumedetect`,
-max around -2 to -5 dB) and the silence at section joins.
+Cuts every clip that has an `edl.json` and no edit yet (`--redo` cuts again; an `edl.json` given by name is always
+cut). Size and frame rate are the clip's own; pass `--res 1080` only if the user wants smaller files. It prints
+each cut point it moved, and `check:` for what needs a look:
+- `quiet voice inside the segment`: the prompt is inside a kept stretch. Split the segment around it.
+- `quiet speech ... runs straight on ... kept`: a soft ending or the prompt. Look at the map; trim `out` if it is the prompt.
+- `pause inside the segment`: dead air, or a false start ("Make... Make those last reps"). Start after the pause, or split.
+- `may end mid-sound`: the cut lands in the middle of a word. Move `out` to the next pause.
+- `no loud-voice speech`: the segment holds only the quiet voice. Wrong times, or a `p` line was picked.
 
-### 8. Deliver
-Send or point to the phone copy (720p) and the full-quality render. Report in plain terms what changed and anything
-that needs the user's call. Keep every version in `renders/`; back up `assets/` + `segments.json` to `work/vN/` before
-re-assembling.
+### 5. Check every edit
+```bash
+PY SK/scripts/check_cuts.py "<EDITS>"
+```
+For each edit:
+- `says:` must read as the script once through, against `planned:`: every line once, no prompt phrases, no
+  missing first words, no clipped endings. Whisper sometimes invents "Thank you." at the very end: check the map
+  there before treating it as real.
+- `check:` lines: quiet voice left in, a silence of 0.85 s or more (usually a prompt the transcript missed: find
+  it with `listen.py map` on the source and cut around it), or sound near full scale.
+- Look at `work/<clip>/cut_check.jpg`: each pair is before | after a cut; the "after" frame must be a clean frame
+  of the speaker.
+Fix `edl.json`, then `assemble.py "<work>/edl.json"` and check again, until the edit is right.
 
-## Defaults that came out of real feedback (do not re-litigate)
-- Change the grade and captions to create a look; do not replace the background with an AI-generated room.
-- No film grain. Dark is fine, but keep the subject lit and skin from going red.
-- Lead-in captions centred in front of the speaker read better than lines pinned to the left edge.
-- Words behind the head are the signature move, but only when readable.
+### 6. Report
+Say how many clips were edited and where they are, each edit's length against its original, whether the audio is
+isolated or original, and list only the clips that need the user's eye and why (a take you were unsure about, a
+script line never said cleanly, voices too close to tell apart, a nearly empty clip, a gap in the numbering).
 
----
-Built by [@tenfoldmarc](https://instagram.com/tenfoldmarc). Follow for daily AI automation builds, real systems, not theory.
+## Fixing an existing edit
+The user names an edit and what is wrong. Open its `work/<clip>/edl.json` and `transcript.txt`, change the
+segments, run `assemble.py "<work>/edl.json"` and `check_cuts.py "<work>"`. To keep the old version, copy the
+edit to a new name first: assemble overwrites it.
+
+## Defaults that came out of real use (do not re-litigate)
+- Splice only. No zooms or any other visual change.
+- Someone reads the transcript and judges who is speaking. Loudness labels are a guide, not the decision.
+- The last clean take wins, even when an earlier one was also fine.
+- The isolated track is mono and its pauses are almost silent. That is expected.

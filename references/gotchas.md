@@ -1,68 +1,70 @@
-# Gotchas (each one cost a render)
+# Gotchas (each one cost an edit)
 
-## Timing / sync
-- ffmpeg concat -> 0.033s video start offset + VFR gaps -> remove-background outputs extra frames -> the cutout drifts
-  (by 20s it lagged a few frames: two copies of the speaker on screen after a cut). assemble.py re-encodes with
-  `setpts=N/30/TB -fps_mode cfr`; cutout.py asserts equal frame counts.
-- `tl.set` at a rounded time fires one frame late: use `frame/30 - 0.002`.
-- `hyperframes snapshot` seeks approximately at cut boundaries; it can show the next shot a frame early. Only frames
-  extracted from the final render (`check_cuts.py`) prove a cut.
-- When a segment's in-point is trimmed, every hard-coded word time after it shifts. Keep a `SHIFT` derived from
-  segments.json and wrap later times in `S(t)` (see template) instead of retyping them.
-- Whisper word starts can be ~0.1-0.3s off and it hallucinates a leading word at a cut. Confirm pauses with
-  `silencedetect` (n=-40dB, d=0.08) before trimming dead air.
+## Who is speaking
+- The M/p labels are a guess from loudness. The lapel mic is often only 6-7 dB louder than the prompt; ingest.py
+  prints the gap and flags anything under 6 dB. In those clips go by the words: the prompt says a line first, the
+  speaker repeats it.
+- Whisper's word times can be a few tenths off, up to about 1 s where the voices alternate quickly, and a word can
+  be attached to the wrong speaker's line. The voice map and the pauses come from the audio itself: take in/out
+  points from them.
+- The speaker may trail off at the end of a line, and whisper sometimes misses a soft phrase. A quiet bit straight
+  after the speaker with no pause is usually still the speaker. clamp keeps it and prints a note.
+- A clip with one speaker (a program overview read alone) shows soft sentence endings as a "quiet voice" a few dB
+  down. ingest.py detects this (the quiet voice hardly speaks) and marks every line M.
+- Slices of the quiet prompt often transcribe garbled ("King Cross" for "hip thrusts") or with an invented "Bye."
+  on the end. Use `listen.py text` to tell who is speaking, and the script pass for the wording.
+- A prompt the transcript missed is the usual way the other voice gets into an edit. Its sign is a long silence
+  (0.85 s or more) inside the edit, which check_cuts.py flags, or a `p` stretch in the voice map with no line.
 
-## Rendering
-- CSS `-webkit-mask-image` does not survive the renderer. Bake alpha into a VP9 WebM with ffmpeg alphamerge instead.
-- `autoAlpha:1` sets opacity to 1 and overrides a CSS `opacity` on the same element. A "3% grain" layer shown with
-  autoAlpha ran at 100%. Put low opacity on an inner element or tween opacity to the target value.
-- Every `<video>` needs an `id` or it renders frozen. Each overlapping media element needs its own `data-track-index`.
-  `<audio>` SFX need ids too, and overlapping SFX need separate track indices (the template's lane allocator does it).
-- Never tween autoAlpha/opacity on an element that has data-start (the framework forces opacity 1 on active clips):
-  wrap it in a plain div and animate the wrapper.
-- Lint rejects tweening letterSpacing (layout snapping): fake tracking with scaleX.
-- Element ids cannot contain apostrophes ("i've" broke the whole inline script). Use keys like 'ive'.
-- `fromTo` renders its from-state immediately: pass `immediateRender:false` for anything hidden until its time.
-- Heavy backdrop-filter/blur on many elements can make captures go black; keep it to a few.
+## Cut points
+- A short first word ("We're", "You") can sit right after the prompt. Start the segment on the `M` stretch's start
+  in the voice map, not on the word time.
+- Word endings like "s", "sh", "f" and "t" barely show in the speech band. assemble.py follows the hiss band and
+  moves the end out until the sound has died away; it prints every move.
+- Whisper invents "Thank you." or "We'll be right back." at the end of a file, more so on isolated audio where the
+  pauses are near silent, and more so with the large models. Check the loudness there before believing it.
+- Lines said in pieces need one segment per piece. One long segment across a pause keeps the dead air and can
+  swallow a prompt in the middle.
 
-## Assets / tools
-- Node 22+ for HyperFrames, pinned `hyperframes@0.8.34`. Start it with `HF` (`PY "SK/scripts/hf.py" <command>`): it
-  puts a Node 22+ first on PATH on any OS (an nvm default of Node 20 otherwise gives "HyperFrames requires Node.js >= 22").
-- Python scripts run in the skill's own venv. Its path differs per OS (`.venv/bin/python` on Mac and Linux,
-  `.venv/Scripts/python.exe` on Windows), so read `python` from `SK/.platform.json` instead of typing it.
-  The first transcription downloads the Whisper model (small.en ~0.5GB, medium.en ~1.5GB).
-- Transcription dies with `open() got an unexpected keyword argument 'metadata_errors'`: the venv has PyAV 19, which
-  faster-whisper 1.2.1 does not support. Run `scripts/setup.py` again (or the old `scripts/setup.sh`, which calls it);
-  it pins `av<19` and repairs the venv.
-- zsh: `for x in "a b"; do set -- $x` does not split; use `${=x}` or a Python loop.
-- If a shell safety hook blocks inline heredoc scripts or moves into the Trash, write the script to a file and run
-  it; download temp files into a scratch folder instead of moving things around. Never delete the user's files.
-- Large file uploads to chat can fail: deliver a 720p crf 26-28 phone copy and keep the full render on disk.
-- Pinterest/Instagram pages block logged-out browsing; curl the page HTML or use Apify.
+## Audio
+- Isolation runs first, on the raw clips (isolate.py), so the transcript and the cut points come from clean
+  audio and the edit gets that audio. It keeps every human voice: it does not remove the prompt.
+- The isolator can change how far apart the two voices are. ingest.py measures the gap on the original and on the
+  isolated audio and labels from whichever keeps them further apart; the transcript header says which.
+- voice.wav must be as long as the clip's audio. isolate.py prints a warning when it is not; such a clip can drift
+  out of sync by the end, so cut it with `--original-audio`.
+- Gym music sits well above -38 dB, so a fixed silence threshold finds no pauses in the original audio. The
+  pauses in transcript.txt are measured against each clip's own background level instead.
 
-## Windows (same skill, different shell)
-- Claude Code on Windows runs commands in Git Bash when Git for Windows is installed, otherwise in PowerShell, and
-  both can be available at once. Write commands that work in both: full paths in double quotes with forward
-  slashes, one command per call, no `&&`, no `VAR=1 cmd`, no `~` in arguments. In PowerShell start a quoted program
-  with `&`: `& "PY" "SK/scripts/assemble.py" "<project>"`.
+## Video
+- iPhone clips are stored sideways with a rotation flag. ffmpeg turns them upright when decoding; assemble.py
+  swaps width and height to match. Never add a transpose.
+- Phones record at a slightly variable rate (29.97-30.0). assemble.py snaps to the nearest standard rate and
+  makes every segment a whole number of frames, with exactly that much sound, so picture and sound stay together
+  across any number of cuts.
+- Only frames pulled from the finished file prove a cut (check_cuts.py).
+
+## Machine
+- Python scripts run in the skill's own venv. Its path differs per OS, so read `python` from `SK/.platform.json`.
+- Linux with an NVIDIA card (the EC2 T4): setup.py installs cuBLAS and cuDNN into the venv and tests a real GPU
+  transcription. The scripts restart themselves once with those libraries on `LD_LIBRARY_PATH`; a one-off
+  `python -c` that loads Whisper on `cuda` does not get that and fails with a missing `libcudnn` or `libcublas`.
+  Use `listen.py text` for one-off transcriptions.
+- The first transcription downloads the model (large-v3 about 3 GB, small.en about 0.5 GB).
+- The isolator and Whisper never run at the same time, so they do not compete for the card's memory. Do not start
+  ingest.py while isolate.py is still running.
+- Transcription dies with `open() got an unexpected keyword argument 'metadata_errors'`: the venv has PyAV 19.
+  Run `scripts/setup.py` again; it pins `av<19` and repairs the venv.
+- An external drive on a Mac holds `._name.mov` shadow files. They are skipped (hidden files are never clips).
+- Never delete the user's files. The scripts only write under Edits/ and remove their own temp files.
+
+## Windows (works, but on the CPU)
+- Claude Code on Windows runs commands in Git Bash when Git for Windows is installed, otherwise in PowerShell.
+  Write commands that work in both: full paths in double quotes with forward slashes, one command per call, no
+  `&&`, no `~` in arguments. In PowerShell start a quoted program with `&`.
 - `python3` is usually a Microsoft Store stub ("Python was not found"). Use `PY` for everything. Before the venv
   exists, try `python`, then `py -3`.
-- A program installed while Claude Code is open is not found until Claude Code is fully quit and reopened (it keeps
-  the PATH it started with). setup.py says so when it sees ffmpeg installed but not visible.
-- `npx` is `npx.cmd` there: Python cannot start it by bare name. `HF` and cutout.py start it through node directly.
-- The background cutout has no GPU path on Windows (HyperFrames uses CoreML on Apple Silicon only, CUDA only with
-  `HYPERFRAMES_CUDA=1` and a CUDA build of onnxruntime), so it runs on the CPU. Run it in the background.
-- Windows opens text files as cp1252 unless told otherwise: every `open()` in build.py needs `encoding='utf-8'`,
-  or accents, curly quotes and emoji in captions come out broken (the page says charset UTF-8).
-- File paths inside an ffmpeg FILTER (subtitles=, movie=, a fonts file) need the drive colon and backslashes
-  escaped (`C\:/Users/...`). Pass files with `-i` instead; the skill's scripts never put a path in a filter, and the
-  concat list holds bare file names only.
-- Git Bash rewrites arguments that start with `/` into Windows paths. Fine for file paths; for anything else
-  (a `/flag`) set `MSYS_NO_PATHCONV=1` for that command.
-- Smart App Control (Windows 11) can block the unsigned image library (sharp) that HyperFrames loads for snapshots
-  (the cutout loads the same library); antivirus can make ffmpeg fail once with `spawn EBUSY`. Retry once, then
-  tell the user what Windows blocked.
-- Transcription dies with `Library cublas64_12.dll is not found or cannot be loaded`: the PC has an NVIDIA card, so
-  Whisper's default device ('auto') chose CUDA, but the CUDA toolkit is not installed. The scripts pass
-  `device='cpu'`; do the same in any one-off `WhisperModel(...)` call (a re-transcribed snippet, for example).
+- A program installed while Claude Code is open is not found until Claude Code is fully quit and reopened.
+- Transcription on Windows always uses the CPU: `cuda` dies with `Library cublas64_12.dll is not found` on PCs
+  that have an NVIDIA card but no CUDA toolkit.
 - Windows on ARM (Snapdragon): the transcription engine has no ARM build; setup.py asks for the x64 Python.

@@ -1,9 +1,7 @@
 config.json
 .platform.json
 .venv/
+.venv-isolator/
 __pycache__/
-assets/template/assets/sfx/*.mp3
-assets/template/assets/sfx/*.part
 *.log
 .DS_Store
-node_modules/

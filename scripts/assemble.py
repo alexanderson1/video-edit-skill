@@ -1,93 +1,170 @@
 #!/usr/bin/env python3
-"""Cut the reel straight from the originals into <project>/assets/aroll.mp4 (1080x1920, clean 30fps CFR from t=0).
+"""Step 4: cut each clip down to the segments of its EDL. Straight cuts only: no zoom, crop, captions or effects.
 
-Usage:  PY assemble.py <project_dir>      (PY = the skill's Python, see SKILL.md; any Python 3 works for this one)
-Needs <project>/sources.json (from ingest.py) and <project>/edl.json:
-  [{"id": "hook", "clip": "c1", "in": 12.66, "out": 15.72, "zoom": 1.0, "cx": 0.5, "cy": 0.5, "line": "Everybody's..."}, ...]
-  zoom > 1 = punch-in cropped from the original (sharp when the source is 4K), centred on (cx, cy) as frame fractions.
-Writes segments.json with each segment's first frame in the cut ("frame") and frame count ("frames").
+Usage:  PY assemble.py <Edits folder, or edl.json files ...> [--res 1080] [--redo] [--original-audio]
 
-Why the CFR re-encode: ffmpeg concat leaves a 0.033s video start offset and timestamp gaps; `hyperframes remove-background`
-then duplicates frames and the cutout drifts out of sync with the base video by the end. setpts=N/30 fixes it.
+For every work/<clip>/edl.json found it writes "<clip> - Edit.mp4" beside the work folder:
+  [{"id": "s1", "in": 12.66, "out": 15.72, "line": "Today we've got RDLs and hamstring curls."}, ...]
+in/out are seconds in the original clip. Segments play in the order listed.
+
+  * The picture comes from the original, at its own size and frame rate (--res 1080 scales the short side down).
+    iPhone clips stored sideways with a rotation flag come out upright.
+  * The sound is the isolated voice (work/<clip>/voice.wav) when isolate.py made one, else the original audio.
+    --original-audio forces the original.
+  * Every in/out point goes through voices.clamp: it is moved off quiet-voice speech and waits for a trailing "s"
+    or "t" to die away. Each change is printed. Lines starting "check:" need a look (listen.py map).
+  * Each segment is a whole number of frames with 20-30 ms audio fades, so the joins do not click or drift.
+Writes work/<clip>/segments.json: the in/out actually used and each segment's first frame in the edit.
+A clip that already has an edit is skipped unless --redo. The originals are only read.
 """
-import json
+import argparse
 import os
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skillenv  # noqa: E402
+import voices  # noqa: E402
 
-FF, FP = skillenv.tool('ffmpeg'), skillenv.tool('ffprobe')
-
-
-def size(f):
-    w, h = subprocess.run([FP, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f],
-                          **skillenv.TEXT).stdout.strip().split(',')[:2]
-    return int(w), int(h)
+COMMON_FPS = [(24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1), (120, 1)]
 
 
-def crop(z, cx, cy, sw, sh):
-    if z <= 1:
-        return ''
-    w, h = round(sw / z / 2) * 2, round(sh / z / 2) * 2
-    x = min(max(round(cx * sw - w / 2), 0), sw - w)
-    y = min(max(round(cy * sh - h / 2), 0), sh - h)
-    return f'crop={w}:{h}:{x}:{y},'
+def nice_fps(text):
+    """avg_frame_rate ("30000/1001", "2997/100", a slightly variable phone rate) -> (num, den) of a standard rate."""
+    try:
+        n, d = (text.split('/') + ['1'])[:2]
+        v = float(n) / float(d)
+    except (ValueError, ZeroDivisionError):
+        return 30, 1
+    if v <= 0:
+        return 30, 1
+    best = min(COMMON_FPS, key=lambda r: abs(r[0] / r[1] - v))
+    return best if abs(best[0] / best[1] - v) / v < 0.01 else (max(1, round(v)), 1)
 
 
-def frames(f):
-    return int(subprocess.run([FP, '-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames',
-                               '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')[0])
+def video_info(fp, f):
+    """-> (upright width, upright height, (fps num, fps den)). ffmpeg turns a clip with a rotation flag upright
+    when decoding, so width and height are swapped for 90 / 270."""
+    out = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate',
+                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')
+    w, h = int(out[0]) // 2 * 2, int(out[1]) // 2 * 2
+    rot = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=rotation',
+                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip()
+    try:
+        if abs(int(float(rot.split(',')[0]))) % 180 == 90:
+            w, h = h, w
+    except ValueError:
+        pass
+    return w, h, nice_fps(out[2] if len(out) > 2 else '')
+
+
+def frames(fp, f):
+    out = subprocess.run([fp, '-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_packets',
+                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')[0]
+    return int(out) if out.isdigit() else 0
+
+
+def assemble(work, ff, fp, res, original_audio):
+    src = skillenv.read_json(os.path.join(work, 'source.json'))
+    edl = skillenv.read_json(os.path.join(work, 'edl.json'))
+    if not src or not os.path.isfile(src.get('clip', '')):
+        print(f'FAILED {work}: source.json is missing or the original clip is not there (run ingest.py)')
+        return False
+    if not isinstance(edl, list) or not edl:
+        print(f'FAILED {work}: edl.json is empty or not a list of segments')
+        return False
+    clip, edit = src['clip'], src['edit']
+    voice = os.path.join(work, 'voice.wav')
+    audio = voice if os.path.isfile(voice) and not original_audio else None
+    rec = skillenv.read_json(os.path.join(work, 'voices.json'), {})
+    units, dur = voices.units_from(rec), rec.get('dur') or src.get('duration') or 0.0
+    W, H, (fn, fd) = video_info(fp, clip)
+    if res and min(W, H) > res:
+        k = res / min(W, H)
+        W, H = round(W * k / 2) * 2, round(H * k / 2) * 2
+    fps = fn / fd
+    print(f"{os.path.basename(clip)} -> {os.path.basename(edit)}   {W}x{H} {fps:.2f} fps, "
+          f"{'isolated voice' if audio else 'original audio'}", flush=True)
+
+    os.makedirs(os.path.dirname(edit), exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        hiss = voices.hiss_envelope(audio or clip, tmp)
+        parts, meta, frame = [], [], 0
+        for k, seg in enumerate(edl):
+            s, e, notes = voices.clamp(units, float(seg['in']), float(seg['out']), dur or float(seg['out']), hiss)
+            for n in notes:
+                moved = n.startswith(('start moved', 'end moved'))
+                print(f"  {'      ' if moved else 'check:'} {seg.get('id', k + 1)}: {n}", flush=True)
+            n = max(1, round((e - s) * fps))
+            d = n / fps
+            out = os.path.join(tmp, f'seg_{k:03d}.mov')
+            cmd = [ff, '-loglevel', 'error', '-y', '-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', clip]
+            if audio:
+                cmd += ['-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', audio]
+            cmd += ['-map', '0:v:0', '-map', '1:a:0' if audio else '0:a:0',
+                    '-vf', f'scale={W}:{H}:flags=lanczos,setsar=1,fps={fn}/{fd}:start_time=0', '-frames:v', str(n),
+                    # exactly d seconds of sound, so sound and picture stay together across every join; no clicks
+                    '-af', f'apad,atrim=end={d:.6f},afade=t=in:d=0.02,afade=t=out:st={max(0.0, d - 0.03):.3f}:d=0.03',
+                    '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p',
+                    '-c:a', 'pcm_s16le', '-ar', '48000', out]
+            r = subprocess.run(cmd, **skillenv.TEXT)
+            got = frames(fp, out) if r.returncode == 0 else 0
+            if not got:
+                print(f"FAILED segment {seg.get('id', k + 1)} ({s}-{e}):\n{r.stderr.strip()}")
+                return False
+            parts.append(out)
+            meta.append({**seg, 'in': s, 'out': e, 'asked_in': seg['in'], 'asked_out': seg['out'],
+                         'frame': frame, 'frames': got})
+            frame += got
+        # the list holds bare file names (resolved next to concat.txt), so no drive letters or backslashes end up in it
+        concat = os.path.join(tmp, 'concat.txt')
+        with open(concat, 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(''.join(skillenv.concat_entry(os.path.basename(p)) for p in parts))
+        part = os.path.join(tmp, 'edit.mp4')
+        r = subprocess.run([ff, '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', concat,
+                            '-c:v', 'copy', '-af', 'alimiter=limit=0.89:level=false', '-c:a', 'aac', '-b:a', '192k',
+                            '-movflags', '+faststart', part], **skillenv.TEXT)
+        if r.returncode or not os.path.getsize(part):
+            print(f'FAILED joining {os.path.basename(edit)}:\n{r.stderr.strip()}')
+            return False
+        total = frames(fp, part)
+        os.replace(part, edit)
+    skillenv.write_json(os.path.join(work, 'segments.json'),
+                        {'edit': edit, 'fps': [fn, fd], 'isolated_audio': bool(audio), 'segments': meta})
+    kept = frame / fps
+    print(f"  {len(meta)} segments, {int(kept // 60)}:{kept % 60:04.1f} from {int(dur // 60)}:{dur % 60:04.1f}"
+          + ('' if total == frame else f'  << FRAME MISMATCH: segments {frame}, file {total}') + f'\n  -> {edit}', flush=True)
+    return True
 
 
 def main():
     skillenv.utf8_stdio()
-    proj = skillenv.path_arg(sys.argv[1])
-    work, assets = os.path.join(proj, 'work'), os.path.join(proj, 'assets')
-    with open(os.path.join(proj, 'sources.json'), encoding='utf-8') as fh:
-        src = json.load(fh)
-    with open(os.path.join(proj, 'edl.json'), encoding='utf-8') as fh:
-        edl = json.load(fh)
-    os.makedirs(work, exist_ok=True)
-    os.makedirs(assets, exist_ok=True)
-    aroll = os.path.join(assets, 'aroll.mp4')
-    parts, meta = [], []
-    for k, s in enumerate(edl):
-        f = src[s['clip']]
-        sw, sh = size(f)
-        d = s['out'] - s['in']
-        out = os.path.join(work, f'seg_{k}.mp4')
-        # vertical fill: scale to cover 1080x1920 then centre-crop (handles 4K 9:16 and odd phone sizes)
-        vf = (f"{crop(s.get('zoom', 1), s.get('cx', .5), s.get('cy', .5), sw, sh)}"
-              'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=30')
-        subprocess.run([FF, '-loglevel', 'error', '-y', '-ss', f"{s['in']:.3f}", '-t', f'{d:.3f}', '-i', f,
-                        '-map', '0:v:0', '-map', '0:a:0', '-vf', vf,
-                        '-af', f'afade=t=in:d=0.02,afade=t=out:st={d - 0.03:.3f}:d=0.03',   # no clicks at the joins
-                        '-c:v', 'libx264', '-crf', '14', '-preset', 'medium', '-pix_fmt', 'yuv420p',
-                        '-c:a', 'pcm_s16le', '-ar', '48000', out], check=True)
-        parts.append(out)
-        meta.append({**s, 'src_in': s['in'], 'src_out': s['out']})
-    # the list holds bare file names (resolved next to concat.txt), so no drive letters or backslashes end up in it
-    concat = os.path.join(work, 'concat.txt')
-    with open(concat, 'w', encoding='utf-8', newline='\n') as fh:
-        fh.write(''.join(skillenv.concat_entry(os.path.basename(p)) for p in parts))
-    subprocess.run([FF, '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', concat,
-                    '-vf', 'setpts=N/30/TB', '-r', '30', '-fps_mode', 'cfr', '-af', 'asetpts=PTS-STARTPTS',
-                    '-c:v', 'libx264', '-crf', '14', '-preset', 'medium', '-g', '30', '-keyint_min', '30', '-pix_fmt', 'yuv420p',
-                    '-c:a', 'aac', '-b:a', '192k', aroll], check=True)
-    fr = 0
-    for k, m in enumerate(meta):
-        n = frames(parts[k])
-        m['frame'], m['frames'] = fr, n
-        fr += n
-    with open(os.path.join(proj, 'segments.json'), 'w', encoding='utf-8') as fh:
-        json.dump(meta, fh, indent=1)
-    for m in meta:
-        print(f"frame {m['frame']:4d} ({m['frame'] / 30:6.3f}s) +{m['frames']:3d}f  {m['id']:8s} {m['clip']} {m['in']}-{m['out']}  {m.get('line', '')}")
-    total = frames(aroll)
-    print(f'total frames {fr} (aroll.mp4 has {total})' + ('' if total == fr else '  << MISMATCH, investigate'))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('inputs', nargs='+', help='an Edits folder (every edl.json under it), or edl.json files')
+    ap.add_argument('--res', type=int, metavar='P', help='output size, e.g. 1080 for 1080p (default: same as the clip)')
+    ap.add_argument('--redo', action='store_true', help='cut again clips that already have an edit')
+    ap.add_argument('--original-audio', action='store_true', help='keep the original sound even when voice.wav exists')
+    a = ap.parse_args()
+    works = skillenv.find_work(a.inputs, 'edl.json')
+    if not works:
+        raise SystemExit('No edl.json found there. Write work/<clip>/edl.json first.')
+    ff, fp = skillenv.tool('ffmpeg'), skillenv.tool('ffprobe')
+    done = failed = skipped = 0
+    for w in works:
+        src = skillenv.read_json(os.path.join(w, 'source.json'), {})
+        named = any(os.path.isfile(skillenv.path_arg(x)) for x in a.inputs)   # an edl.json given by name is always cut
+        if not a.redo and not named and os.path.isfile(src.get('edit', '')):
+            skipped += 1
+            continue
+        if assemble(w, ff, fp, a.res, a.original_audio):
+            done += 1
+        else:
+            failed += 1
+    print(f'{done} edit(s) written' + (f', {skipped} already there (use --redo to cut them again)' if skipped else '')
+          + (f', {failed} FAILED' if failed else ''))
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

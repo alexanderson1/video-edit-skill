@@ -5,10 +5,12 @@ this before the venv exists. Nothing here talks to the network; detection is loc
 What lives here:
   detect()            which OS / CPU this is
   venv_python()       where the skill's Python lives (.venv/bin on macOS / Linux, .venv\\Scripts on Windows)
-  find_tool()         ffmpeg / ffprobe / node, on PATH or in the usual install folders
-  npx_command()       how to start npx without a shell (on Windows `npx` is npx.cmd, so a bare name fails)
-  run_hyperframes()   npx --yes hyperframes@<pinned> ... with the right Node first on PATH
+  find_tool()         ffmpeg / ffprobe, on PATH or in the usual install folders
   load()              reads <skill>/.platform.json, written by setup.py, so nothing is detected twice
+  whisper_choice()    which Whisper model fits this machine (large-v3 on an NVIDIA card, small.en on a CPU)
+  boot_cuda()         re-runs a script once with the venv's CUDA libraries on the loader path (Linux + NVIDIA)
+  load_whisper(), transcribe_words()   the one way every script transcribes
+  find_clips()        raw clips of a folder and where their edits go (Edits/ mirrors the source folders)
   path_arg(), utf8_stdio(), concat_entry(), safe_name()   small things every script needs on Windows
 """
 import glob
@@ -24,11 +26,9 @@ import sys
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLATFORM_FILE = os.path.join(SKILL_DIR, '.platform.json')
-HYPERFRAMES = 'hyperframes@0.8.34'
-MIN_NODE = 22
 MIN_PY = (3, 10)      # what the README asks for
 OLDEST_PY = (3, 9)    # what the pinned packages still install on (the system Python of many Macs); never refused
-SCHEMA = 1
+SCHEMA = 2
 # subprocess.run(..., **TEXT): capture output as UTF-8 text. Plain text mode decodes with the Windows code page
 # (cp1252) and crashes on ffmpeg printing a file name like "Angel" with an accented A.
 TEXT = {'capture_output': True, 'encoding': 'utf-8', 'errors': 'replace'}
@@ -92,12 +92,6 @@ def os_label(info):
     return f"{name} {info['arch']}{chip}"
 
 
-def cutout_provider(info):
-    """What `hyperframes remove-background` runs on. HyperFrames 0.8.34 only uses CoreML on Apple Silicon; CUDA is
-    opt-in (HYPERFRAMES_CUDA=1 plus a CUDA build of onnxruntime); everything else, Windows included, is CPU."""
-    return 'CoreML' if (info['os'], info['arch']) == ('macos', 'arm64') else 'CPU'
-
-
 # ------------------------------------------------------------------ paths
 def _pm(osn):
     return ntpath if osn == 'windows' else posixpath
@@ -110,13 +104,13 @@ def venv_python(skill_dir, osn):
     return pm.join(skill_dir, '.venv', 'bin', 'python')
 
 
-def find_venv_python(skill_dir=SKILL_DIR, osn=None):
+def find_venv_python(skill_dir=SKILL_DIR, osn=None, name='.venv'):
     """The venv interpreter that actually exists (a few Windows Pythons use bin/ instead of Scripts/)."""
     osn = osn or os_name()[0]
-    cands = [venv_python(skill_dir, osn),
-             os.path.join(skill_dir, '.venv', 'Scripts', 'python.exe'),
-             os.path.join(skill_dir, '.venv', 'bin', 'python'),
-             os.path.join(skill_dir, '.venv', 'bin', 'python.exe')]
+    cands = [os.path.join(skill_dir, name, 'Scripts', 'python.exe') if osn == 'windows' else os.path.join(skill_dir, name, 'bin', 'python'),
+             os.path.join(skill_dir, name, 'Scripts', 'python.exe'),
+             os.path.join(skill_dir, name, 'bin', 'python'),
+             os.path.join(skill_dir, name, 'bin', 'python.exe')]
     return next((c for c in cands if os.path.isfile(c)), None)
 
 
@@ -169,18 +163,9 @@ def fallback_dirs(name, osn, environ=None, home=None):
         if name in ('ffmpeg', 'ffprobe'):
             dirs += [pm.join(local, 'Microsoft', 'WinGet', 'Packages', 'Gyan.FFmpeg*', '*', 'bin'),
                      'C:\\ffmpeg\\bin', pm.join(pf, 'ffmpeg', 'bin')]
-        if name in ('node', 'npx'):
-            dirs += [pm.join(pf, 'nodejs')]
-            if environ.get('NVM_SYMLINK'):
-                dirs.append(environ['NVM_SYMLINK'])
         dirs += [pm.join(home, 'scoop', 'shims'), 'C:\\ProgramData\\chocolatey\\bin']
         return dirs
     dirs = ['/opt/homebrew/bin', '/usr/local/bin'] if osn == 'macos' else ['/usr/local/bin', '/usr/bin', '/snap/bin']
-    if name in ('node', 'npx'):
-        dirs = [pm.join(home, '.nvm', 'versions', 'node', 'v*', 'bin'), '/opt/homebrew/opt/node@22/bin',
-                '/usr/local/opt/node@22/bin', pm.join(home, '.volta', 'bin'),
-                pm.join(home, '.local', 'share', 'fnm', 'node-versions', 'v*', 'installation', 'bin'),
-                pm.join(home, 'Library', 'Application Support', 'fnm', 'node-versions', 'v*', 'installation', 'bin')] + dirs
     return dirs
 
 
@@ -196,93 +181,6 @@ def find_tool(name, osn=None):
             if os.path.isfile(cand):
                 return cand, False
     return None, False
-
-
-def node_major(version_text):
-    m = re.match(r'\s*v?(\d+)\.', version_text or '')
-    return int(m.group(1)) if m else 0
-
-
-def _node_version(node):
-    try:
-        return subprocess.run([node, '-v'], timeout=20, **TEXT).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ''
-
-
-def nvm_node22(environ=None, home=None):
-    """-> (node path, version text) of the newest Node 22 installed with nvm, or (None, ''). This is exactly what the
-    old zsh scripts selected with `nvm use 22`, whatever the default Node was."""
-    environ = os.environ if environ is None else environ
-    home = home or os.path.expanduser('~')
-    found = []
-    for root in dict.fromkeys([environ.get('NVM_DIR') or '', os.path.join(home, '.nvm')]):
-        for cand in glob.glob(os.path.join(root, 'versions', 'node', 'v22.*', 'bin', 'node')) if root else []:
-            v = _node_version(cand)
-            if node_major(v) == 22:
-                found.append((tuple(int(x) for x in re.findall(r'\d+', v)[:3]), cand, v))
-    if not found:
-        return None, ''
-    _, cand, v = max(found)
-    return cand, v
-
-
-def find_node(osn=None, environ=None, home=None):
-    """-> (node path or None, version text, on_path).
-    macOS / Linux with nvm: nvm's Node 22 first, as `nvm use 22` did before (same Node as the zsh scripts used).
-    Otherwise the node on PATH when it is new enough. Otherwise look in Homebrew / the Windows installer folder /
-    other version managers and take Node 22 if it is there, else the newest."""
-    osn = osn or os_name()[0]
-    best = (None, '', False)
-    p = shutil.which('node')
-    if osn != 'windows':
-        cand, v = nvm_node22(environ, home)
-        if cand:
-            return cand, v, bool(p) and os.path.realpath(p) == os.path.realpath(cand)
-    if p:
-        v = _node_version(p)
-        if node_major(v) >= MIN_NODE:
-            return os.path.abspath(p), v, True
-        best = (os.path.abspath(p), v, True)
-    found = []
-    for pat in fallback_dirs('node', osn):
-        for d in glob.glob(pat):
-            cand = os.path.join(d, _exe('node', osn))
-            if os.path.isfile(cand):
-                v = _node_version(cand)
-                if node_major(v) >= MIN_NODE:
-                    found.append((node_major(v) == MIN_NODE, tuple(int(x) for x in re.findall(r'\d+', v)[:3]), cand, v))
-    if found:
-        _, _, cand, v = max(found)
-        return cand, v, False
-    return best
-
-
-def npx_command(node, osn=None, exists=os.path.isfile):
-    """argv prefix that starts npx without a shell.
-    Windows: `npx` is npx.cmd (a batch file), which subprocess cannot start by bare name. Prefer node.exe + npm's
-    npx-cli.js (no cmd.exe in between, so no batch quoting surprises); fall back to the full path of npx.cmd.
-    macOS / Linux: the npx script next to node (its `#!/usr/bin/env node` needs that folder first on PATH, which
-    hyperframes_env() takes care of)."""
-    osn = osn or os_name()[0]
-    if not node:
-        return None
-    pm = _pm(osn)
-    d = pm.dirname(node)
-    if osn == 'windows':
-        cli = pm.join(d, 'node_modules', 'npm', 'bin', 'npx-cli.js')
-        if exists(cli):
-            return [node, cli]
-        cmd = pm.join(d, 'npx.cmd')
-        if exists(cmd):
-            return [cmd]
-        w = shutil.which('npx')
-        return [w] if w else None
-    npx = pm.join(d, 'npx')
-    if exists(npx):
-        return [npx]
-    w = shutil.which('npx')
-    return [w] if w else None
 
 
 # ------------------------------------------------------------------ .platform.json
@@ -308,35 +206,210 @@ def tool(name):
     return find_tool(name)[0] or name
 
 
-def hyperframes_env(node=None, ffmpeg=None, environ=None, pathsep=os.pathsep, dirname=os.path.dirname):
-    """Environment for a HyperFrames run: the chosen Node and ffmpeg folders first on PATH, anonymous usage
-    telemetry off unless the user set it themselves."""
-    env = dict(os.environ if environ is None else environ)
-    key = next((k for k in env if k.upper() == 'PATH'), 'PATH')
-    parts = [p for p in env.get(key, '').split(pathsep) if p]
-    for exe in (ffmpeg, node):
-        d = dirname(exe) if exe else ''
-        if d:   # move to the front even when it is already further down (an older nvm Node may sit before it)
-            parts = [d] + [p for p in parts if p != d]
-    env[key] = pathsep.join(parts)
-    env.setdefault('HYPERFRAMES_NO_TELEMETRY', '1')
+# ------------------------------------------------------------------ whisper: model and device for this machine
+CPU_WHISPER = {'device': 'cpu', 'model': 'small.en', 'compute': 'int8'}
+BOOT_FLAG = '_VIDEO_EDIT_BOOTED'
+
+
+def gpu_memory_mb(run=None):
+    """Memory of the first NVIDIA card in MiB, or None when there is no card or no driver."""
+    smi = shutil.which('nvidia-smi')
+    if not smi and run is None:
+        return None
+    try:
+        out = (run or (lambda: subprocess.run([smi, '--query-gpu=memory.total', '--format=csv,noheader,nounits'],
+                                              timeout=30, **TEXT).stdout))()
+        return int(out.strip().splitlines()[0].strip())
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def whisper_choice(osn, gpu_mb):
+    """The Whisper model for this hardware. GPU transcription is only set up on Linux (the EC2 target): Windows PCs
+    with an NVIDIA card crash on 'cuda' unless the CUDA toolkit is installed, and Macs have no CUDA.
+      NVIDIA with 8 GB or more (a T4 has 16)  large-v3: the most accurate, needs about 5 GB
+      NVIDIA with less                        large-v3-turbo: close in accuracy, about half the memory
+      anything else                           small.en on the CPU: larger models are too slow there"""
+    if osn == 'linux' and gpu_mb:
+        return {'device': 'cuda', 'model': 'large-v3' if gpu_mb >= 8000 else 'large-v3-turbo', 'compute': 'float16'}
+    return dict(CPU_WHISPER)
+
+
+def cuda_lib_dirs(venv_root):
+    """The lib folders of the pip-installed NVIDIA packages (cuBLAS, cuDNN) inside a venv."""
+    return sorted(glob.glob(os.path.join(venv_root, 'lib', 'python3*', 'site-packages', 'nvidia', '*', 'lib')))
+
+
+def cuda_env(environ, libs):
+    """Environment with those folders first on LD_LIBRARY_PATH, marked so the re-run happens only once."""
+    env = dict(environ)
+    old = [p for p in env.get('LD_LIBRARY_PATH', '').split(':') if p]
+    env['LD_LIBRARY_PATH'] = ':'.join(list(libs) + [p for p in old if p not in libs])
+    env[BOOT_FLAG] = '1'
     return env
 
 
-def hyperframes_command(args):
-    """-> (argv, env) for `npx --yes hyperframes@<pinned> <args>`."""
-    rec = load()
-    if rec.get('node') and rec.get('npx') and all(os.path.isfile(p) for p in [rec['node']] + rec['npx']):
-        node, npx = os.path.normpath(rec['node']), [os.path.normpath(p) for p in rec['npx']]   # .json keeps / on Windows
+def whisper_settings():
+    rec = load().get('whisper')
+    return rec if isinstance(rec, dict) and rec.get('model') else dict(CPU_WHISPER)
+
+
+def boot_cuda():
+    """Call first thing in a script that transcribes. The loader reads LD_LIBRARY_PATH when the process starts, so
+    on a CUDA machine the script is started again, once, with the venv's NVIDIA libraries on it."""
+    if whisper_settings().get('device') != 'cuda' or os.environ.get(BOOT_FLAG):
+        return
+    libs = cuda_lib_dirs(sys.prefix)
+    if libs:
+        os.execve(sys.executable, [sys.executable] + sys.argv, cuda_env(os.environ, libs))
+
+
+def load_whisper(model=None):
+    """-> (WhisperModel, model name, device). `model` overrides the recorded choice. A CUDA load that fails falls
+    back to the CPU model and says so."""
+    from faster_whisper import WhisperModel
+    cfg = whisper_settings()
+    if cfg.get('device') == 'cuda':
+        name = model or cfg['model']
+        try:
+            return WhisperModel(name, device='cuda', compute_type=cfg.get('compute', 'float16')), name, 'cuda'
+        except Exception as e:   # missing driver or library, out of memory
+            print(f'whisper: could not load {name} on the GPU ({e}); using the CPU instead', flush=True)
+            name = CPU_WHISPER['model']
     else:
-        node = find_node()[0]
-        npx = npx_command(node)
-    if not npx:
-        raise SystemExit(f'Node.js {MIN_NODE}+ (npx) not found. Run setup.py in the skill folder and follow its fix.')
-    ffmpeg = tool('ffmpeg')
-    return npx + ['--yes', HYPERFRAMES] + list(args), hyperframes_env(node, ffmpeg if os.path.isabs(ffmpeg) else None)
+        name = model or cfg['model']
+    # device='cpu', never 'auto': 'auto' picks CUDA on any PC with an NVIDIA card and dies with
+    # "Library cublas64_12.dll is not found" unless the CUDA toolkit happens to be installed
+    return WhisperModel(name, device='cpu', compute_type='int8'), name, 'cpu'
 
 
-def run_hyperframes(args, cwd=None):
-    argv, env = hyperframes_command(args)
-    return subprocess.run(argv, cwd=cwd, env=env).returncode
+def transcribe_words(model, name, wav, prompt=None):
+    """-> (segments [(start, end, text)], words [{'text', 'start', 'end'}]). No VAD: it would drop the quiet voice."""
+    kw = {} if name.endswith('.en') else {'language': 'en'}
+    segs, _ = model.transcribe(wav, word_timestamps=True, vad_filter=False, condition_on_previous_text=False,
+                               initial_prompt=prompt, **kw)
+    lines, words = [], []
+    for s in segs:
+        lines.append((s.start, s.end, s.text.strip()))
+        for w in s.words or []:
+            t = w.word.strip()
+            if t:
+                words.append({'text': t, 'start': round(w.start, 3), 'end': round(w.end, 3)})
+    return lines, words
+
+
+# ------------------------------------------------------------------ voice isolator (optional)
+def isolator_tool(environ=None, home=None, skill_dir=SKILL_DIR, exists=os.path.isfile):
+    """The voice-isolate program: the skill's own .venv-isolator first, then $VOICE_ISOLATOR_ENV, then
+    ~/voice-isolator-env (where the old coach skill kept it). None when it is not installed."""
+    environ = os.environ if environ is None else environ
+    home = home or os.path.expanduser('~')
+    envs = [os.path.join(skill_dir, '.venv-isolator')]
+    if environ.get('VOICE_ISOLATOR_ENV'):
+        envs.append(os.path.expanduser(environ['VOICE_ISOLATOR_ENV']))
+    envs.append(os.path.join(home, 'voice-isolator-env'))
+    for e in envs:
+        for rel in (('bin', 'voice-isolate'), ('Scripts', 'voice-isolate.exe')):
+            cand = os.path.join(e, *rel)
+            if exists(cand):
+                return cand
+    return None
+
+
+# ------------------------------------------------------------------ clips and where their edits go
+VIDEO_EXT = ('.mp4', '.mov', '.m4v')
+EDIT_SUFFIX = ' - Edit'
+
+
+def is_edits_dir(name):
+    """Folders that hold finished work, never raw clips: "Edits", "Final Edits"."""
+    n = name.lower()
+    return n == 'edits' or n.endswith(' edits')
+
+
+def edits_root(first_input, edits=None):
+    """Where edits go: --edits when given, else an "Edits" folder beside the folder given (beside a clip's folder
+    when single clips are given)."""
+    if edits:
+        return os.path.abspath(path_arg(edits))
+    p = os.path.abspath(first_input)
+    if not os.path.isdir(p):
+        p = os.path.dirname(p)
+    return os.path.join(os.path.dirname(p), 'Edits')
+
+
+def out_dir_for(clip, edits):
+    """Edits/ mirrors the source folders: Lana/week8/day1.mov with Lana/Edits -> Lana/Edits/week8. A clip that does
+    not sit under the Edits folder's parent keeps just its own folder name."""
+    d = os.path.dirname(os.path.abspath(clip))
+    try:
+        rel = os.path.relpath(d, os.path.dirname(edits))
+    except ValueError:   # another drive on Windows
+        rel = '..'
+    if rel == '.':
+        return edits
+    if rel.split(os.sep)[0] == '..':
+        rel = os.path.basename(d)
+    return os.path.join(edits, rel)
+
+
+def find_clips(inputs, edits=None):
+    """-> (edits root, [{'clip', 'out_dir', 'work', 'edit'}]) for every raw clip in the given folders (searched
+    through all subfolders) and files. Skipped: hidden files, finished edits, and any Edits folder."""
+    inputs = [os.path.abspath(path_arg(p)) for p in inputs]
+    root = edits_root(inputs[0], edits)
+    files = []
+    for p in inputs:
+        if os.path.isdir(p):
+            for d, subs, names in os.walk(p):
+                subs[:] = sorted(s for s in subs if not s.startswith('.') and not is_edits_dir(s)
+                                 and os.path.abspath(os.path.join(d, s)) != root and s != 'work')
+                files += [os.path.join(d, n) for n in sorted(names)]
+        elif os.path.isfile(p):
+            files.append(p)
+        else:
+            raise SystemExit(f"Can't find {p}")
+    out, seen = [], set()
+    for f in dict.fromkeys(files):
+        name = os.path.basename(f)
+        stem, ext = os.path.splitext(name)
+        if name.startswith('.') or ext.lower() not in VIDEO_EXT or stem.endswith(EDIT_SUFFIX):
+            continue
+        od = out_dir_for(f, root)
+        key = stem if (od, stem.lower()) not in seen else name   # day1.mov and day1.mp4 in one folder
+        seen.add((od, stem.lower()))
+        out.append({'clip': f, 'out_dir': od, 'work': os.path.join(od, 'work', key),
+                    'edit': os.path.join(od, key + EDIT_SUFFIX + '.mp4')})
+    return root, out
+
+
+def find_work(inputs, marker):
+    """Work folders (Edits/.../work/<clip>) under the given paths that contain the file `marker`. An input may be an
+    Edits folder, a work folder, or the marker file itself."""
+    found = []
+    for p in (os.path.abspath(path_arg(x)) for x in inputs):
+        if os.path.isfile(p):
+            found.append(os.path.dirname(p))
+        elif os.path.isdir(p):
+            for d, subs, names in os.walk(p):
+                subs.sort()
+                if marker in names:
+                    found.append(d)
+        else:
+            raise SystemExit(f"Can't find {p}")
+    return list(dict.fromkeys(found))
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as fh:
+        json.dump(data, fh, indent=1)
+        fh.write('\n')
