@@ -103,7 +103,10 @@ def assemble(work, ff, fp, res, original_audio):
             if audio:
                 cmd += ['-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', audio]
             cmd += ['-map', '0:v:0', '-map', '1:a:0' if audio else '0:a:0',
-                    '-vf', f'scale={W}:{H}:flags=lanczos,setsar=1,fps={fn}/{fd}:start_time=0', '-frames:v', str(n),
+                    # the frame count is cut in the filter, not with -frames:v: that option ends the whole output as
+                    # soon as the last frame is written, up to ~0.1 s before the sound is, and every such segment
+                    # then pulls the sound of all later ones ahead of the picture
+                    '-vf', f'scale={W}:{H}:flags=lanczos,setsar=1,fps={fn}/{fd}:start_time=0,trim=end_frame={n}',
                     # exactly d seconds of sound, so sound and picture stay together across every join; no clicks
                     '-af', f'apad,atrim=end={d:.6f},afade=t=in:d=0.02,afade=t=out:st={max(0.0, d - 0.03):.3f}:d=0.03',
                     '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p',
