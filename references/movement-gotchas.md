@@ -10,6 +10,11 @@
   IMG_6997: the put-down). Scored against the trims decided by eye on the first folder (44 clips), the proposal
   was within 0.6 s at both ends on 16, started more than 0.6 s too late on 12 and ended too early on 1. So: the
   first rep and the last one are always checked on `ends.jpg`, whatever the notes say.
+- **What the exercise is decides what counts as a rep, and the pictures can mislead.** IMG_6994 was read as a
+  straight-arm pulldown, so the first pull (bar brought down from shoulder height while hinging over) was kept as
+  rep 1. The user named it a triceps pushdown: that pull was only getting into position, and the trim moved from
+  1.4 to 4.05, the top of the first real rep. Give the user the list of exercise names with the test clips, by
+  file name (`IMG_6994 - Edit`), and recheck the start of any clip whose name they correct.
 - **A slow first rep, or a pause after the first reps, splits the set.** IMG_6987 (cable lateral raise): two
   raises, a 0.9 s pause, seven more; the first two did not match the rest and were left red. IMG_6968 (EZ-bar
   curl): the first two curls measured half the travel of the others (a wall screen changes behind him) and were
