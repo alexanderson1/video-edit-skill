@@ -38,8 +38,9 @@ never a bare `python3` (the system Python has no numpy). Full paths in double qu
 3. Every removed picture is looked at. Nothing with a red border on `sheet.jpg` may show the exercise being done,
    unless you decided that on purpose (an earlier take) and report it. The measurements miss reps in ways that
    leave no warning (see the gotchas), and the sheet is the only thing that catches those.
-4. The picture is only trimmed: the same pictures at the same timing, size and shape as the clip, with the clip's
-   own sound. No zoom, crop, captions, speed change, mute or music.
+4. The picture is only trimmed: the same pictures at the same timing, size and shape as the clip. The edit has
+   no sound (the user's rule, 2026-12-24: the voiceover replaces it; `cut --sound` keeps the clip's if asked). No
+   zoom, crop, captions, speed change or music.
 5. Prove every trim from the finished file (step 5), every clip of a batch, not just the first.
 6. A clip you are unsure about is reported, not silently skipped or guessed.
 
@@ -102,9 +103,10 @@ What counts as the movement (the defaults; the user may change them after the te
   floor, adjusting the bench and walking in are dead space.
 - **End**: the last rep fully returned (locked out, arms long again, weight back where the reps start from), with
   about half a second kept. Standing up, walking to the camera and reaching for the phone are dead space.
-- **Unracking and re-racking** a barbell that flows straight into the first rep and out of the last one (bench
-  press, incline press) is kept: lifting it out is how that movement starts. Walking a squat out of the rack and
-  back in is not kept.
+- **Unracking and re-racking** a barbell (bench press, incline press) is dead space: the trim runs from the top
+  of the first rep, bar already out and held still over the chest, to the lockout of the last rep, before the bar
+  starts back to the rack (the user's rule, 2026-12-24, after seeing a test clip that kept them). Walking a squat
+  out of the rack and back in is dead space too.
 - **Lowering the weights to the floor or letting go of a handle** after the last rep is dead space, unless it is
   one unbroken motion with the last rep's return.
 - **Two attempts in one clip** (a rep or a short attempt, a reset, then the set): keep the longest one and report
@@ -155,7 +157,7 @@ Fix with `moves.py set "<work>" --in ... --out ...`, then `moves.py cut "<work>/
 
 ### 6. Report
 For the test clips: the full path of each edit, its length against the original, what was trimmed off each end
-and why it ends where it does, and every judgement call (which attempt, a camera move, unracking kept). Then ask
+and why it ends where it does, and every judgement call (which attempt, a camera move, where a barbell lift starts). Then ask
 whether to cut the rest.
 
 For a batch: how many were trimmed and where they are, and only the clips that need the user's eye and why (two
@@ -172,7 +174,7 @@ gap in the numbering).
    `set`, keeping each one off the movement next to it, rather than measuring again.
 
 ## Defaults (from the first run, on Cain's movement tutorials)
-- Trim only: one piece per clip, the clip's own pictures, timing, size, shape and sound.
+- Trim only: one piece per clip, the clip's own pictures, timing, size and shape, with no sound.
 - Half a second of stillness before the first rep and after the last one, where the clip has it.
 - Someone looks at every sheet. The proposal is a guide, not the decision.
 - The longest attempt wins when a clip holds two.

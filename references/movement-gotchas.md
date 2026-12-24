@@ -45,8 +45,10 @@
 - **A movement done once that goes down and comes back** (bending to pick up dumbbells and standing up) has poses
   that come back, like one rep. If it touches the set it is kept with it: look at the start.
 - **Unracking and re-racking.** On the incline press (IMG_6972) the lift-off and the re-rack match the reps only
-  roughly, so the proposal starts after the lift-off, with the bar already over the chest and no pause before the
-  first descent. The trim kept the lift-off and re-rack on purpose (`set --in 19.3 --out 37.0`).
+  roughly, so the proposal starts after the lift-off, with the bar already over the chest, which is where the user
+  wants it: the test clip that kept the lift-off and re-rack (19.3-37.0) was sent back, and the trim became 20.7
+  (bar still over the chest) to 35.3 (last lockout). The proposal's end ran on through the re-rack (36.4), since
+  that travels as far as a rep: find the last lockout on a `look` strip.
 - **Two attempts.** A short first attempt (or one rep), a reset, then the full set. The longest one is kept. Both
   show as repeating movement; the proposal takes the longer and prints `repeating movement also at ...`. `check` keeps printing it for the finished trim:
   that line is expected there, and goes in the report.

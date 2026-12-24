@@ -20,7 +20,7 @@ find   measures every clip and proposes where to trim. Per clip, into <Edits>/<s
 look   a strip of any stretch of a clip, for a closer look before deciding.
 set    writes work/<clip>/edl.json: the proposal, or the in / out you give.
 cut    writes "<clip> - Edit.mp4": every picture of the clip from in to out, once, with its own timing (nothing
-       is re-timed), at the clip's size and shape, with the clip's own sound. A clip that already has an edit is
+       is re-timed), at the clip's size and shape, with no sound (--sound keeps the clip's). A clip that already has an edit is
        skipped unless --redo; an edl.json given by name is always cut.
 check  proves each trim from the finished file: trim_check.jpg (what was removed beside how the edit starts and
        ends), its length, that it has the clip's pictures one for one and the clip's shape, that no repeating
@@ -610,10 +610,11 @@ def has_audio(fp, f):
     return bool(out.strip())
 
 
-def cut_one(work, ff, fp, res, codec):
+def cut_one(work, ff, fp, res, codec, keep_sound=False):
     """One clip -> its edit: every picture from in to out, once, each as far from the next as it was in the clip.
     Nothing is re-timed (a phone's "60 fps" is really about 59.8 with uneven gaps; forcing a round rate would
-    double or drop a picture every few seconds), so the edit plays exactly like that stretch of the clip."""
+    double or drop a picture every few seconds), so the edit plays exactly like that stretch of the clip.
+    The edit has no sound unless keep_sound: a voiceover goes over it, and the gym noise is not wanted."""
     import subprocess
     import assemble
     src, edl = skillenv.read_json(os.path.join(work, 'source.json')), skillenv.read_json(os.path.join(work, 'edl.json'))
@@ -641,10 +642,12 @@ def cut_one(work, ff, fp, res, codec):
     part = os.path.join(work, 'cutting.mp4')
     cmd = [ff, '-loglevel', 'error', '-y', '-ss', f'{max(0.0, first - 0.002):.4f}', '-t', f'{length:.4f}', '-i', clip,
            '-map', '0:v:0']
-    sound = has_audio(fp, clip)
+    sound = keep_sound and has_audio(fp, clip)
     if sound:
         cmd += ['-map', '0:a:0', '-af', f'afade=t=in:d=0.02,afade=t=out:st={max(0.0, length - 0.03):.3f}:d=0.03',
                 '-c:a', 'aac', '-b:a', '192k']
+    else:
+        cmd += ['-an']
     cmd += ['-vf', f'scale={W}:{H}:flags=lanczos,setsar=1', '-fps_mode', 'passthrough', '-enc_time_base', 'demux',
             *(codec or assemble.X264), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', part]
     r = subprocess.run(cmd, **skillenv.TEXT)
@@ -661,7 +664,7 @@ def cut_one(work, ff, fp, res, codec):
                          'segments': [{**seg, 'in': s, 'out': e, 'asked_in': seg['in'], 'asked_out': seg['out'],
                                        'frame': 0, 'frames': got, 'clip_frames': len(want)}]})
     dur = src.get('duration') or 0.0
-    print(f"  {e - s:.1f} s from {dur:.1f} s" + ('' if abs(got - len(want)) <= 1 else
+    print(f"  {e - s:.1f} s from {dur:.1f} s, {'with the clip\'s sound' if sound else 'no sound'}" + ('' if abs(got - len(want)) <= 1 else
                                                  f'  << PICTURE COUNT: the clip has {len(want)} there, the edit {got}')
           + f'\n  -> {edit}', flush=True)
     return True
@@ -686,7 +689,7 @@ def cmd_cut(a):
         if not a.redo and not named and os.path.isfile(src.get('edit', '')):
             skipped += 1
             continue
-        if cut_one(w, ff, fp, a.res, codec):
+        if cut_one(w, ff, fp, a.res, codec, a.sound):
             done += 1
         else:
             failed += 1
@@ -730,6 +733,9 @@ def cmd_check(a):
             wrong = check_cuts.shape_problem(edit, clip)
             if wrong:
                 problems.append(wrong)
+        if has_audio(fp, edit) != bool(seg.get('sound')):
+            problems.append('the edit has sound but was to be cut without it (cut it again)' if not seg.get('sound')
+                            else 'the edit has no sound but was cut with --sound')
         for s, e in removed_reps(rec.get('pieces', []), t_in, t_out, rec.get('fps', FPS)):
             problems.append(f'repeating movement at {s:.1f}-{e:.1f} s of the clip is outside the trim: part of a rep, '
                             'or another take? Look at sheet.jpg')
@@ -768,7 +774,7 @@ def cmd_check(a):
             print(f'  check: {p}')
         if not problems:
             print('  one piece, every picture of the clip between in and out, same shape, no reps outside it, '
-                  'no cut inside movement')
+                  'no cut inside movement, ' + ("the clip's sound" if seg.get('sound') else 'no sound'))
         bad += bool(problems)
     print(f'{len(works)} trim(s) checked, {bad} with something to look at')
     return 0
@@ -808,6 +814,7 @@ def main():
     p.add_argument('--res', type=int, metavar='P', help='output size, e.g. 1080 for 1080p (default: same as the clip)')
     p.add_argument('--gpu', action='store_true', help='encode the picture on the NVIDIA card (about 3 times faster)')
     p.add_argument('--redo', action='store_true', help='cut again clips that already have an edit')
+    p.add_argument('--sound', action='store_true', help="keep the clip's own sound (default: the edit has no sound)")
     p.set_defaults(fn=cmd_cut)
     p = sub.add_parser('check', help='prove each finished trim from the finished file')
     p.add_argument('inputs', nargs='+', help='an Edits folder, or work folders')
