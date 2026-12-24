@@ -18,7 +18,7 @@ find   measures every clip and proposes where to trim. Per clip, into <Edits>/<s
          moves.json   the measurements, source.json  where the original is and where the edit goes
        The originals are only read. A clip already measured is skipped unless --redo.
 look   a strip of any stretch of a clip, for a closer look before deciding.
-set    writes work/<clip>/edl.json: the proposal, or the in / out you give.
+set    writes work/<clip>/edl.json: the proposal, or the in / out you give (and redraws the sheets for it).
 cut    writes "<clip> - Edit.mp4": every picture of the clip from in to out, once, with its own timing (nothing
        is re-timed), at the clip's size and shape, with no sound (--sound keeps the clip's). A clip that already has an edit is
        skipped unless --redo; an edl.json given by name is always cut.
@@ -545,6 +545,20 @@ def cmd_look(a):
 
 
 # ------------------------------------------------------------------ set
+def redraw(work, t_in, t_out):
+    """sheet.jpg and ends.jpg again, coloured by a trim that is not the proposal: a sheet that still showed the
+    proposal's green and red after the trim was changed by hand would mislead whoever looks at it next."""
+    src = skillenv.read_json(os.path.join(work, 'source.json'), {}) or {}
+    if not os.path.isfile(src.get('clip', '')):
+        return False
+    try:
+        ff, fp = skillenv.tool('ffmpeg'), skillenv.tool('ffprobe')
+        pics, times = fr.read(ff, fp, src['clip'], FPS, WIDTH)
+        return bool(draw_sheets(ff, work, pics, times, t_in, t_out))
+    except Exception:
+        return False
+
+
 def cmd_set(a):
     works = skillenv.find_work(a.inputs, 'moves.json')
     if not works:
@@ -577,7 +591,9 @@ def cmd_set(a):
         skillenv.write_json(path, [seg])
         n += 1
         lost = removed_reps(rec.get('pieces', []), t_in, t_out, rec.get('fps', FPS))
+        redrawn = (t_in, t_out) != (rec.get('in'), rec.get('out')) and redraw(w, t_in, t_out)
         print(f"{name}: in {t_in:.2f}  out {t_out:.2f}   keeps {t_out - t_in:.1f} of {dur:.1f} s"
+              + ('   (sheet.jpg and ends.jpg redrawn for this trim)' if redrawn else '')
               + ''.join(f'\n    note: repeating movement at {s:.1f}-{e:.1f} s is outside this trim' for s, e in lost))
     print(f'{n} edl.json written. Cut with moves.py cut.')
     return 0
