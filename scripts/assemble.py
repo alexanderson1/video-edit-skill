@@ -14,7 +14,7 @@ in/out are seconds in the original clip. Segments play in the order listed. Two 
 
   * The picture comes from the original, at its own size (--res 1080 scales the short side down) and ALWAYS at its
     own frame rate: the rate its frames really come at, measured, not the header's average (which can be wrong).
-    iPhone clips stored sideways with a rotation flag come out upright.
+    iPhone clips stored sideways with a rotation flag come out upright (portrait in, portrait out).
   * The sound is the isolated voice (work/<clip>/voice.wav) when isolate.py made one, else the original audio.
     --original-audio forces the original.
   * Every in/out point (except in "exact" and "clip" segments) goes through voices.clamp: it is moved off quiet-voice speech and waits for a trailing "s"
@@ -91,19 +91,44 @@ def pick_fps(avg_text, real):
     return best if abs(best[0] / best[1] - real) / real < 0.003 else (max(1, round(real)), 1)
 
 
+def rotation_of(text):
+    """The rotation flag in ffprobe's `stream_side_data=rotation` answer, in degrees (0 when there is none).
+    A clip can carry several kinds of side data and only the display matrix has a rotation; the others come back
+    as empty fields. An iPhone HDR clip answers ",-90": a Dolby Vision record first, then the display matrix.
+    Reading only the first field misses the flag, and the edit comes out sideways-sized and squashed."""
+    for field in str(text).replace('\n', ',').split(','):
+        try:
+            return int(float(field))
+        except ValueError:
+            continue
+    return 0
+
+
+def upright(w, h, turn):
+    """Width and height as the clip is shown: swapped when it is stored turned by 90 or 270 degrees."""
+    return (h, w) if abs(turn) % 180 == 90 else (w, h)
+
+
+def shown_size(fp, f):
+    """-> (width, height) of a clip or an edit as a player shows it, or None when it cannot be read."""
+    out = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
+                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')
+    rot = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=rotation',
+                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout
+    try:
+        return upright(int(out[0]), int(out[1]), rotation_of(rot))
+    except (ValueError, IndexError):
+        return None
+
+
 def video_info(fp, f):
     """-> (upright width, upright height, (fps num, fps den)). ffmpeg turns a clip with a rotation flag upright
     when decoding, so width and height are swapped for 90 / 270."""
     out = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate',
                           '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')
-    w, h = int(out[0]) // 2 * 2, int(out[1]) // 2 * 2
     rot = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=rotation',
-                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip()
-    try:
-        if abs(int(float(rot.split(',')[0]))) % 180 == 90:
-            w, h = h, w
-    except ValueError:
-        pass
+                          '-of', 'csv=p=0', f], **skillenv.TEXT).stdout
+    w, h = upright(int(out[0]) // 2 * 2, int(out[1]) // 2 * 2, rotation_of(rot))
     return w, h, pick_fps(out[2] if len(out) > 2 else '', real_fps(fp, f))
 
 
@@ -211,7 +236,7 @@ def assemble(work, ff, fp, res, original_audio, same=False, codec=None):
     fps = fn / fd
     if same:
         edl = same_cuts(last, fps)
-    print(f"{os.path.basename(clip)} -> {os.path.basename(edit)}   {W}x{H} {fps:.2f} fps, "
+    print(f"{os.path.basename(clip)} -> {os.path.basename(edit)}   {W}x{H} {'portrait' if H > W else 'landscape'} {fps:.2f} fps, "
           f"{'isolated voice' if audio else 'original audio'}", flush=True)
 
     os.makedirs(os.path.dirname(edit), exist_ok=True)

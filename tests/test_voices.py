@@ -193,5 +193,35 @@ class Layout(unittest.TestCase):
         self.assertEqual(assemble.nice_fps('15/1'), (15, 1))
 
 
+class PictureShape(unittest.TestCase):
+    """A portrait clip must come out portrait. iPhone clips are stored sideways with a rotation flag."""
+
+    def test_rotation_flag_behind_other_side_data(self):
+        import assemble
+        self.assertEqual(assemble.rotation_of('-90'), -90)              # a plain iPhone clip
+        self.assertEqual(assemble.rotation_of(',-90\n'), -90)           # HDR: a Dolby Vision record comes first
+        self.assertEqual(assemble.rotation_of('\n-90\n\n'), -90)        # one side data entry per line
+        self.assertEqual(assemble.rotation_of(',,90,'), 90)
+        self.assertEqual(assemble.rotation_of('180'), 180)
+        self.assertEqual(assemble.rotation_of(''), 0)                   # no flag at all
+        self.assertEqual(assemble.rotation_of(',\n'), 0)
+
+    def test_upright_size(self):
+        import assemble
+        self.assertEqual(assemble.upright(1920, 1080, -90), (1080, 1920))
+        self.assertEqual(assemble.upright(1920, 1080, 270), (1080, 1920))
+        self.assertEqual(assemble.upright(1920, 1080, 180), (1920, 1080))
+        self.assertEqual(assemble.upright(1920, 1080, 0), (1920, 1080))
+
+    def test_an_edit_of_another_shape_is_flagged(self):
+        import check_cuts
+        self.assertTrue(check_cuts.shape_differs((1920, 1080), (1080, 1920)))    # portrait clip, landscape edit
+        self.assertTrue(check_cuts.shape_differs((1080, 1080), (1080, 1920)))
+        self.assertFalse(check_cuts.shape_differs((1080, 1920), (1080, 1920)))
+        self.assertFalse(check_cuts.shape_differs((608, 1080), (1080, 1920)))    # --res: smaller, same shape
+        self.assertFalse(check_cuts.shape_differs((1920, 1080), (3840, 2160)))
+        self.assertFalse(check_cuts.shape_differs((0, 0), (1080, 1920)))         # unreadable: nothing to say
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

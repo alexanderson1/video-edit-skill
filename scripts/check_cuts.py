@@ -14,6 +14,8 @@ For every edit that assemble.py wrote (found through work/<clip>/segments.json):
        - a silence of 0.85 s or more inside the edit (usually a prompt the transcript missed, or dead air)
        - sound peaking close to full scale
        - an edit whose frame rate is not its clip's own (cut it again: assemble.py --same-cuts)
+       - an edit whose picture is not the shape of its clip: a portrait clip that came out landscape, squashed
+         (cut it again: assemble.py --same-cuts)
 Nothing is changed. Fix edl.json and run assemble.py again.
 """
 import argparse
@@ -76,6 +78,27 @@ def fps_problem(planned_fps, edit, clip):
     return None
 
 
+def shape_differs(edit_size, clip_size):
+    """Sizes as shown, (width, height). The edit may be smaller than its clip (--res) but never another shape:
+    portrait stays portrait, and width to height stays the same within 2%."""
+    (ew, eh), (cw, ch) = edit_size, clip_size
+    if min(ew, eh, cw, ch) <= 0:
+        return False
+    return abs((ew / eh) / (cw / ch) - 1) > 0.02
+
+
+def shape_problem(edit, clip):
+    """The edit must show the picture in the shape its clip has when played. -> text of the problem, or None."""
+    fp = skillenv.tool('ffprobe')
+    got = assemble.shown_size(fp, edit)
+    real = assemble.shown_size(fp, clip) if os.path.isfile(clip) else None
+    if got and real and shape_differs(got, real):
+        kind = lambda s: 'portrait' if s[1] > s[0] else 'landscape' if s[0] > s[1] else 'square'
+        return (f"the edit is {got[0]}x{got[1]} ({kind(got)}) but its clip plays at {real[0]}x{real[1]} ({kind(real)}): "
+                'the picture is squashed or on its side. Cut it again with assemble.py --same-cuts (same cuts, same sound)')
+    return None
+
+
 def check(work, ff, model, name):
     rec = skillenv.read_json(os.path.join(work, 'segments.json'))
     if not rec or not os.path.isfile(rec.get('edit', '')):
@@ -95,9 +118,10 @@ def check(work, ff, model, name):
         else:
             problems.append('could not pull the frames at the cuts')
 
-    wrong = fps_problem(fps, edit, (skillenv.read_json(os.path.join(work, 'source.json'), {}) or {}).get('clip', ''))
-    if wrong:
-        problems.append(wrong)
+    clip = (skillenv.read_json(os.path.join(work, 'source.json'), {}) or {}).get('clip', '')
+    for wrong in (fps_problem(fps, edit, clip), shape_problem(edit, clip)):
+        if wrong:
+            problems.append(wrong)
 
     units = voices.units_from(skillenv.read_json(os.path.join(work, 'voices.json'), {}))
     for s in segs:

@@ -56,6 +56,13 @@
 ## Video
 - iPhone clips are stored sideways with a rotation flag. ffmpeg turns them upright when decoding; assemble.py
   swaps width and height to match. Never add a transpose.
+- HDR iPhone clips (Dolby Vision) carry more than one kind of side data, and ffprobe answers the rotation question
+  with an empty field first (",-90"). Read only the first field and the flag is missed: every edit of the block
+  came out 1920x1080 landscape from portrait clips, the picture squashed to fit. Nothing in the words or the sound
+  shows it. assemble.py takes the first field that is a number and prints the shape ("1080x1920 portrait");
+  check_cuts.py compares the shape of every edit with its clip and flags a difference;
+  `assemble.py --same-cuts` repairs it without moving a cut. Look at `cut_check.jpg` too: a squashed picture is
+  plain to see there.
 - Phones record at a slightly variable rate (29.97-30.0). assemble.py snaps to the standard rate nearest to the
   measured frame spacing (not to the header's average: a header saying 29.95 over frames that come at exactly 30
   is 30, and cutting it at 29.97 loses a frame every 33 s) and makes every segment a whole number of frames, with exactly that much sound, so picture and sound stay together

@@ -42,6 +42,8 @@ Commands: full paths in double quotes, one command per call. In PowerShell put `
 2. Straight cuts only. Nothing is added to the picture or the sound.
    The edit plays at the same frame rate as its clip, always: 30 in, 30 out. assemble.py measures the clip's real
    rate (a header can claim 9 or 27 for footage shot at 30) and prints it; check_cuts.py compares edit and clip.
+   The edit has the shape of its clip, always: portrait in, portrait out. assemble.py prints the size it cuts at
+   ("1080x1920 portrait"); check_cuts.py compares edit and clip.
 3. Only the louder voice stays. No prompt, no chat, no swearing, no fluffed takes.
 4. Prove every edit from the finished file (step 5), every clip of a batch, not just the first.
 5. A clip you are unsure about is reported, not silently skipped or guessed.
@@ -136,6 +138,8 @@ For each edit:
 - `check: the edit is N fps but its clip's frames come at M`: the picture has lost or gained frames (choppy). Never
   send such an edit. `PY SK/scripts/assemble.py "<work>/edl.json" --same-cuts` cuts it again at the clip's rate
   with exactly the same cuts and sound.
+- `check: the edit is 1920x1080 (landscape) but its clip plays at 1080x1920 (portrait)`: the clip's rotation flag
+  was missed and the picture is squashed or on its side. Never send such an edit. `--same-cuts` repairs it too.
 - Look at `work/<clip>/cut_check.jpg`: each pair is before | after a cut; the "after" frame must be a clean frame
   of the speaker.
 Fix `edl.json`, then `assemble.py "<work>/edl.json"` and check again, until the edit is right.
@@ -193,3 +197,4 @@ same order). Cut, check, and go on from there as with any edit.
 - Not a trace of the other voice, and no clipped word endings: the user hears both, at any length and any level.
 - In a review round, only what was named changes.
 - Output frame rate = input frame rate, for every clip. The user saw a 9 fps edit as "very choppy" at once.
+- Output shape = input shape, for every clip. Phone clips are portrait; a landscape edit of one is squashed.

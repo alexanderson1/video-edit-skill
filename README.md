@@ -11,7 +11,7 @@ Point it at a folder of raw clips, type `/video-edit`, and Claude cuts every cli
 2. Transcribes every clip and marks each line as the loud voice on the mic or the quiet prompt, by loudness.
 3. Claude reads the transcripts, works out the script and keeps the last clean take of every line.
 4. Cuts each clip straight from the original, at its own size and its own frame rate (measured, never guessed from the header), with no dead air between lines.
-5. Checks every finished edit: frames at each cut, the words of the edit against the script, any quiet voice or long silence left in, and that its frame rate is the clip's.
+5. Checks every finished edit: frames at each cut, the words of the edit against the script, any quiet voice or long silence left in, and that its frame rate and its shape (portrait stays portrait) are the clip's.
 6. Saves each edit as `<clip> - Edit.mp4` under `Edits/`, in the same folders as the source. The raw clips are never changed.
 
 ```
