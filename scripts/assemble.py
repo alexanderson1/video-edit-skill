@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Step 4: cut each clip down to the segments of its EDL. Straight cuts only: no zoom, crop, captions or effects.
 
-Usage:  PY assemble.py <Edits folder, or edl.json files ...> [--res 1080] [--redo] [--same-cuts] [--original-audio]
+Usage:  PY assemble.py <Edits folder, or edl.json files ...> [--res 1080] [--gpu] [--redo] [--same-cuts] [--original-audio]
 
 For every work/<clip>/edl.json found it writes "<clip> - Edit.mp4" beside the work folder:
   [{"id": "s1", "in": 12.66, "out": 15.72, "line": "Today we've got RDLs and hamstring curls."}, ...]
@@ -166,7 +166,25 @@ def frames(fp, f):
     return int(out) if out.isdigit() else 0
 
 
-def assemble(work, ff, fp, res, original_audio, same=False):
+X264 = ['-c:v', 'libx264', '-crf', '18', '-preset', 'medium']
+# the NVIDIA card's encoder at the picture quality of the line above (measured on 4K 60 fps phone footage: SSIM
+# 0.991 against 0.990), about 5 times faster there, files about a quarter bigger
+NVENC = ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', '26', '-b:v', '0',
+         '-spatial-aq', '1', '-temporal-aq', '1', '-rc-lookahead', '32', '-bf', '3', '-b_ref_mode', 'middle',
+         '-profile:v', 'high']
+
+
+def nvenc_works(ff):
+    """True when this ffmpeg can encode on an NVIDIA card right now (a quarter of a second of test picture)."""
+    try:
+        r = subprocess.run([ff, '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=s=256x256:r=30:d=0.25', *NVENC,
+                            '-pix_fmt', 'yuv420p', '-f', 'null', '-'], timeout=60, **skillenv.TEXT)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def assemble(work, ff, fp, res, original_audio, same=False, codec=None):
     src = skillenv.read_json(os.path.join(work, 'source.json'))
     edl = skillenv.read_json(os.path.join(work, 'edl.json'))
     last = skillenv.read_json(os.path.join(work, 'segments.json')) if same else None
@@ -227,7 +245,7 @@ def assemble(work, ff, fp, res, original_audio, same=False):
                     '-vf', f'scale={W}:{H}:flags=lanczos,setsar=1,fps={fn}/{fd}:start_time=0,trim=end_frame={n}',
                     # exactly d seconds of sound, so sound and picture stay together across every join; no clicks
                     '-af', af,
-                    '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p',
+                    *(codec or X264), '-pix_fmt', 'yuv420p',
                     '-c:a', 'pcm_s16le', '-ar', '48000', out]
             r = subprocess.run(cmd, **skillenv.TEXT)
             got = frames(fp, out) if r.returncode == 0 else 0
@@ -265,6 +283,9 @@ def main():
     ap.add_argument('inputs', nargs='+', help='an Edits folder (every edl.json under it), or edl.json files')
     ap.add_argument('--res', type=int, metavar='P', help='output size, e.g. 1080 for 1080p (default: same as the clip)')
     ap.add_argument('--redo', action='store_true', help='cut again clips that already have an edit')
+    ap.add_argument('--gpu', action='store_true',
+                    help="encode the picture on the NVIDIA card: about 5 times faster on 4K clips, the same quality, "
+                         "files about a quarter bigger")
     ap.add_argument('--same-cuts', action='store_true',
                     help='cut existing edits again with exactly the cuts and sound of their last cut (implies --redo)')
     ap.add_argument('--original-audio', action='store_true', help='keep the original sound even when voice.wav exists')
@@ -274,6 +295,11 @@ def main():
         raise SystemExit('No finished edits found there (no segments.json).' if a.same_cuts
                          else 'No edl.json found there. Write work/<clip>/edl.json first.')
     ff, fp = skillenv.tool('ffmpeg'), skillenv.tool('ffprobe')
+    codec = None
+    if a.gpu:
+        codec = NVENC if nvenc_works(ff) else None
+        print('picture encoded on the NVIDIA card' if codec else
+              '--gpu: this ffmpeg cannot encode on an NVIDIA card here; using the normal encoder', flush=True)
     done = failed = skipped = 0
     for w in works:
         src = skillenv.read_json(os.path.join(w, 'source.json'), {})
@@ -281,7 +307,7 @@ def main():
         if not (a.redo or a.same_cuts) and not named and os.path.isfile(src.get('edit', '')):
             skipped += 1
             continue
-        if assemble(w, ff, fp, a.res, a.original_audio, a.same_cuts):
+        if assemble(w, ff, fp, a.res, a.original_audio, a.same_cuts, codec):
             done += 1
         else:
             failed += 1

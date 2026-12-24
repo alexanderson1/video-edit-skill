@@ -161,6 +161,18 @@ class SameCuts(unittest.TestCase):
         self.assertEqual(assemble.same_cuts(again), once)
 
 
+class Encoders(unittest.TestCase):
+    def test_both_encoders_are_h264_and_take_a_quality_not_a_bitrate(self):
+        self.assertEqual(assemble.X264[:2], ['-c:v', 'libx264'])
+        self.assertIn('-crf', assemble.X264)
+        self.assertEqual(assemble.NVENC[:2], ['-c:v', 'h264_nvenc'])
+        self.assertEqual(assemble.NVENC[assemble.NVENC.index('-b:v') + 1], '0')      # quality mode: no bitrate target
+        self.assertIn('-cq', assemble.NVENC)
+
+    def test_a_machine_without_the_card_or_ffmpeg_says_no(self):
+        self.assertFalse(assemble.nvenc_works('/no/such/ffmpeg'))
+
+
 class EditRateIsTheClipRate(unittest.TestCase):
     def test_what_counts_as_a_different_rate(self):
         import check_cuts

@@ -113,7 +113,9 @@ Two optional fields, for the cases the defaults cannot handle (both come up in r
 PY SK/scripts/assemble.py "<EDITS>" [--res 1080]
 ```
 Cuts every clip that has an `edl.json` and no edit yet (`--redo` cuts again; an `edl.json` given by name is always
-cut). Size and frame rate are the clip's own; pass `--res 1080` only if the user wants smaller files. It prints
+cut). Size and frame rate are the clip's own; pass `--res 1080` only if the user wants smaller files. For 4K
+clips on a machine with an NVIDIA card add `--gpu`: the card encodes the picture, about 5 times faster (a block of
+4K 60 fps clips takes under 2 hours instead of about 8) at the same quality, with files about a quarter bigger. It prints
 each cut point it moved, and `check:` for what needs a look:
 - `quiet voice inside the segment`: the prompt is inside a kept stretch. Split the segment around it.
 - `quiet speech ... runs straight on ... kept`: a soft ending or the prompt. Look at the map; trim `out` if it is the prompt.
