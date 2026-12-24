@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Movement tutorials: trim the dead space before the movement starts and after it finishes.
-The picture decides, not the sound (these clips get a voiceover later). One piece is kept per clip, whole:
+The picture decides, and the edit has no sound (these clips get a voiceover later). One piece is kept per clip, whole:
 no rep is ever cut into, and nothing inside the kept piece is removed.
 
 Usage (PY = the skill's Python from .platform.json; it has numpy):

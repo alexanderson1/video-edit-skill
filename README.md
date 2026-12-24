@@ -1,7 +1,7 @@
 > **Branch `movement-trims`: the movement-tutorial trim.** This branch adds a second skill on top of the coach-video
 > one: `/movement-trim` takes a folder of exercise clips (one movement per clip, filmed for a voiceover) and trims
 > the dead space before the first rep and after the last one, keeping the set as one uncut piece. It works from the
-> picture, not the sound. Its instructions are this branch's `SKILL.md`; its code is `scripts/moves.py` and
+> picture, and the edits have no sound. Its instructions are this branch's `SKILL.md`; its code is `scripts/moves.py` and
 > `scripts/frames.py`, and nothing of the coach-video code is changed. Install it under its own name
 > (`git clone -b movement-trims <repo> ~/.claude/skills/movement-trim`) so both skills can sit side by side. The rest
 > of this page describes the coach-video skill (`main` / `coach-cuts`).

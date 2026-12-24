@@ -75,13 +75,17 @@
   still tagged HLG, the same as the coach edits. `check` compares the shape.
 - **in / out are clip seconds to a hundredth.** The edit starts on the first picture at or after `in` and ends on
   the last one before `out`.
-- **The sound is the clip's own**, with 20-30 ms fades at both ends so it does not click. The voiceover replaces
-  it; nothing here cleans or removes it.
+- **The edit has no sound.** The user asked for it removed from every clip (the voiceover replaces it). With
+  `cut --sound` the clip's own sound is kept, with 20-30 ms fades at both ends so it does not click. `check` says
+  which an edit has, and flags one that has sound when it should not.
 
 ## Reading the sheets
 - Times stamped on the pictures are clip seconds on `sheet.jpg`, `ends.jpg` and the red pictures of
   `trim_check.jpg`; the green pictures of `trim_check.jpg` are seconds in the edit.
 - The dot font has no curves: 3 and 9, 0 and 8 look alike at a glance. Count along the row when it matters.
+- Green and red on `sheet.jpg` and `ends.jpg` show the proposal until `set` records a different trim, which
+  draws them again. On the first folder they were not redrawn, and the second look had to read the stamps
+  against `edl.json`.
 - `sheet.jpg` shows two pictures a second: enough to see whether a rep is in red, not enough to place a cut. Place
   cuts from `ends.jpg` or `look`.
 - A whole-picture shift between two neighbouring pictures (everything jumps, not just the person) is the camera,
