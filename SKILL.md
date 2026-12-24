@@ -1,200 +1,172 @@
 ---
-name: video-edit
-description: "Cuts raw talking clips down to the speaker's clean lines, a whole folder at a time, with straight cuts only (no zooms, captions, effects or music). Built for coach videos (Lana, Sunni, Bayley, Cassie and similar) where someone off camera says a line and the coach repeats it on a mic: it keeps only the louder voice, picks the last clean take of every line, removes the prompt voice, bad takes and dead air, cleans gym noise from the audio, and saves each edit under Edits/ in the same folder structure as the source. Trigger with /video-edit or phrases like 'edit this folder', 'edit week 8', 'cut these coach clips', 'do the rest of the block', 'remove the prompt voice', 'fix this edit'."
+name: movement-trim
+description: "Trims movement tutorial clips (one exercise per clip, filmed to get a voiceover later) down to the movement itself: removes the dead space before the first rep starts and after the last rep finishes, and keeps everything in between as ONE uncut piece, never cutting into a rep. Works from the picture, not the sound, a whole folder at a time, and saves each trim under Edits/ in the same folder structure as the source. Trigger with /movement-trim or phrases like 'edit the movement tutorials', 'trim the exercise demos', 'cut the dead space before and after the movement', 'trim these for the voiceover', 'do the rest of the tutorials', 'fix this trim'. Not for talking clips (coach videos, overviews): those are the video-edit skill on the coach-cuts branch."
 ---
 
-# /video-edit
+# /movement-trim
 
 Request: $ARGUMENTS
 
-A folder of raw clips in, one finished `<clip> - Edit.mp4` per clip out, under `Edits/` with the same folders as
-the source. The picture is only cut, never changed: no zoom, crop, captions, grades, inserts or sound effects.
+A folder of raw exercise clips in, one finished `<clip> - Edit.mp4` per clip out, under `Edits/` with the same
+folders as the source. Each clip shows one movement: the coach gets into position, does a set, and stops. The edit
+is that set and nothing else: it starts just before the first rep starts moving and ends just after the last rep
+comes to rest. A voiceover goes over it later, so the sound does not matter and the picture is everything.
 
-In a typical clip someone off camera quietly says a line and the speaker repeats it on a lapel mic. The edit keeps
-only the speaker: the louder voice. The scripts tell the two voices apart by loudness and mark every line; you
-read the transcript and decide which takes stay. A clip with one voice works the same way (every line is the
-speaker's).
+The scripts measure where the picture moves and propose a trim; you look at the pictures and decide. `SK` is this
+skill's folder (the one holding this SKILL.md), as a full path. Read `references/movement-gotchas.md` before the
+first clip.
 
-Read `references/gotchas.md` before the first edit, and `references/review-rounds.md` before fixing edits the
-user has reviewed. `SK` is this skill's folder (the one holding this SKILL.md),
-as a full path.
+This branch (`movement-trims`) only adds to the coach-video skill: `scripts/moves.py`, `scripts/frames.py`, their
+tests and this file. The coach scripts are untouched and are not used here.
 
 ## Step 0: Setup (every run, a few seconds)
 
-Run the setup script with whichever Python the machine has. Try in order until one prints STATUS lines:
-`python3 "SK/scripts/setup.py"`, then `python "SK/scripts/setup.py"`, then `py -3 "SK/scripts/setup.py"`.
-It only checks, installs what is missing into the skill's own folder, and prints READY.
+Run `python3 "SK/scripts/setup.py"` (then `python`, then `py -3`, until one prints STATUS lines). It only checks,
+installs what is missing into the skill's own folder, and prints READY.
 
 - ffmpeg or Python MISSING: the line ends with the exact fix for this machine. Give it to the user and stop.
-- `whisper GPU TEST FAILED`: it still works, on the CPU with a smaller model. Tell the user; the line says what to check.
-- `voice isolator NOT INSTALLED`: optional. Ask once whether to install it (`setup.py --isolator`, several
-  minutes); without it the edits keep the original audio.
+- Whisper and the voice isolator are not used for movement clips. `voice isolator NOT INSTALLED` and
+  `whisper GPU TEST FAILED` do not matter here; do not install anything for them.
 
-Then read `SK/.platform.json`:
-- `PY` = its `python` value: the skill's own Python. Run EVERY script below with it, never a bare `python3`.
-- `whisper`: the model chosen for this machine (`large-v3` on an NVIDIA card with 8 GB or more, such as the T4
-  this skill mainly runs on; `small.en` on a CPU).
-
-Commands: full paths in double quotes, one command per call. In PowerShell put `&` in front.
+Then read `SK/.platform.json`: `PY` = its `python` value, the skill's own Python. Run every script below with it,
+never a bare `python3` (the system Python has no numpy). Full paths in double quotes, one command per call.
 
 ## Hard rules
 1. Never change, move or delete a raw clip. Everything is written under `Edits/`.
-2. Straight cuts only. Nothing is added to the picture or the sound.
-   The edit plays at the same frame rate as its clip, always: 30 in, 30 out. assemble.py measures the clip's real
-   rate (a header can claim 9 or 27 for footage shot at 30) and prints it; check_cuts.py compares edit and clip.
-   The edit has the shape of its clip, always: portrait in, portrait out. assemble.py prints the size it cuts at
-   ("1080x1920 portrait"); check_cuts.py compares edit and clip.
-3. Only the louder voice stays. No prompt, no chat, no swearing, no fluffed takes.
-4. Prove every edit from the finished file (step 5), every clip of a batch, not just the first.
-5. A clip you are unsure about is reported, not silently skipped or guessed.
+2. ONE piece per clip. Nothing is removed from the middle, and no rep is cut into: not its first inch of
+   movement, not the last inch of its return. When unsure where the movement starts or ends, keep more.
+3. Every removed picture is looked at. Nothing with a red border on `sheet.jpg` may show the exercise being done,
+   unless you decided that on purpose (an earlier take) and report it. The measurements miss reps in ways that
+   leave no warning (see the gotchas), and the sheet is the only thing that catches those.
+4. The picture is only trimmed: the same pictures at the same timing, size and shape as the clip, with the clip's
+   own sound. No zoom, crop, captions, speed change, mute or music.
+5. Prove every trim from the finished file (step 5), every clip of a batch, not just the first.
+6. A clip you are unsure about is reported, not silently skipped or guessed.
+
+**New folder: test clips first.** Measure the whole folder and decide every trim if you like (that touches no
+footage), but cut only one to three clips of different kinds, show them, and wait for the go-ahead before cutting
+the rest. The user checks how tight the trim is and what counts as "the movement" there, and a wrong call would
+repeat across the batch. Skip this only if the user has approved a test for this folder or says to do them all.
 
 ## Workflow
 
 `<FOLDER>` is the folder of raw clips (all its subfolders are included; any `Edits` folder is skipped).
 `<EDITS>` is where edits go. Leave `--edits` out and it is an `Edits` folder beside `<FOLDER>`:
-`Lana/week8` -> `Lana/Edits/week8/`. Pass `--edits "<TOP>/Edits"` when the layout is deeper
-(`Bayley/Weekly and Daily Videos/week 4` with `--edits "Bayley/Edits"` -> `Bayley/Edits/Weekly and Daily Videos/week 4/`).
-Use the SAME `--edits` for steps 1 and 2. If the folder is missing or holds no clips, ask.
+`cain/movement_tutorials` -> `cain/Edits/movement_tutorials/`. If the folder is missing or holds no clips, ask.
 
-### 1. Isolate the voices (skip when the isolator is not installed)
+### 1. Measure
 ```bash
-PY SK/scripts/isolate.py "<FOLDER>" [--edits "<EDITS>"]
+PY SK/scripts/moves.py find "<FOLDER>" [--edits "<EDITS>"] [--lead 0.5] [--tail 0.5]
 ```
-Removes the gym noise from every clip's audio first, so the transcript and the cut points come from clean sound,
-and the edit gets that sound. Run it in the background on a big folder and wait for it before step 2.
-`ISOLATOR MISSING` (exit code 2): carry on; everything then uses the original audio. Say so in the report.
+About 10 s a clip on a machine with an NVIDIA card (it decodes there), 20-30 s without. Run it in the background
+on a big folder. It prints one line per clip with the proposed in / out and `check:` lines, and writes
+`<EDITS>/<same folders>/work/<clip>/`:
+- `moves.txt`: what happens when (still, REPEATING movement, small movement, other movement), the proposal and
+  its `check:` lines.
+- `sheet.jpg`: the whole clip, two pictures a second, time stamped. Green border = kept, red = removed.
+- `ends.jpg`: ten pictures a second around the proposed in (top two rows) and out (bottom two rows).
 
-### 2. Transcribe and label the voices
+A clip already measured is skipped. Footage re-uploaded under the same names needs `--redo`.
+
+How it decides: movement is how much of the picture changes from one tenth of a second to the next. A stretch of
+movement is REPEATING when its poses come back at least a second later (a rep looks like the other reps) and
+"other" when they do not (walking to the camera happens once). The proposal is the longest run of repeating
+movement, from where its first rep starts moving to where its last one comes to rest, plus the lead and tail
+(0.5 s each, less where other movement is closer than that).
+
+### 2. Look at every clip and decide
+For each clip open `sheet.jpg`, then `ends.jpg`, with `moves.txt` beside them, and answer four questions:
+
+1. **Is the green part the set?** All the reps of one continuous set, nothing else.
+2. **Is anything red a rep?** Go through every red picture. Reps in red mean the proposal is wrong (move in / out)
+   or the clip holds another take (see below).
+3. **Does it start right?** In the first green pictures of `ends.jpg` the body is in the start position and has
+   not begun the first rep. The pictures just before it (red) are setting up, not the rep.
+4. **Does it end right?** The last green pictures show the last rep fully returned. The red ones after it are
+   letting go, standing up or walking off.
+
+When 144 pixels at 10 a second is not enough to tell, look closer (any stretch, any size):
 ```bash
-PY SK/scripts/ingest.py "<FOLDER>" [--edits "<EDITS>"] [--prompt "names and terms: RDLs, hip thrusts, Lana"]
+PY SK/scripts/moves.py look "<clip>" 21.5 24 [--fps 15] [--width 240] [--cols 10] [--out "<file>.jpg"]
 ```
-Run it in the background on a big folder and start reading transcripts as they appear. It prints one line per
-clip. Act on its flags:
-- `NEARLY EMPTY`: mention the clip, do not edit it.
-- `voices close in loudness` (under 6 dB): the M/p labels are weak for this clip; go by the words.
-- `one voice only`: no prompt was found by loudness; every line is marked M.
-- A clip that already has a transcript is skipped. Footage re-uploaded under the same names needs `--redo`.
+It also prints how much of the picture is moving at each picture, so you can see where a movement really dies away.
 
-For each clip, read `<EDITS>/<same folders>/work/<clip>/transcript.txt`:
-- **lines**: time, speaker (`M` = loud voice on the mic, `p` = quiet prompt), loudness, text.
-- **voice map**: who speaks when, measured from the audio. Trust these times over the word times.
-- **pauses**: where a cut can go.
-- **script**: what the quiet voice says, heard with the loud voice muted. This is the script's wording.
+What counts as the movement (the defaults; the user may change them after the test clips):
+- **Start**: the last moment the body is settled in the start position before the first rep, with about half a
+  second of that stillness kept. Stepping back from the rack, shuffling the feet, picking the weights up off the
+  floor, adjusting the bench and walking in are dead space.
+- **End**: the last rep fully returned (locked out, arms long again, weight back where the reps start from), with
+  about half a second kept. Standing up, walking to the camera and reaching for the phone are dead space.
+- **Unracking and re-racking** a barbell that flows straight into the first rep and out of the last one (bench
+  press, incline press) is kept: lifting it out is how that movement starts. Walking a squat out of the rack and
+  back in is not kept.
+- **Lowering the weights to the floor or letting go of a handle** after the last rep is dead space, unless it is
+  one unbroken motion with the last rep's return.
+- **Two takes in one clip** (a short attempt, then he resets and does the set again): keep the last complete set
+  and report the other. Never join two takes, and never keep the fuss between them.
+- **A rest inside the set** stays in. Nothing is cut from the middle, however long the pause.
+- **The clip starts or ends in the middle of a rep**: keep right up to that edge of the clip and report it.
+- **One rep, a hold, or a flow with no repeats** (`no repeating movement found`): the proposal is only first
+  movement to last movement. Decide from the sheet: from settled in the start position to settled at the finish.
+- **Nearly empty or a false start** (a second or two, nothing done): do not edit it; report it.
+- **The camera is moved during the set**: the reps before and after it will not match and the proposal usually
+  keeps only one side. Keep every rep of the set anyway and report the camera move; the user decides.
 
-### 3. Pick takes -> `work/<clip>/edl.json`
-Work out the script (from the `p` lines and the script pass), then keep the speaker's LAST complete, clean take
-of each script line. Only `M` lines are candidates.
-
-```json
-[{"id": "s1", "in": 12.24, "out": 15.14, "line": "Today we've got RDLs and hamstring curls."}]
+### 3. Record the trim
+```bash
+PY SK/scripts/moves.py set "<work folder>" [--in 4.0] [--out 31.7] --line "seated cable row"
 ```
-- `in`: about 0.06 s before the start of the `M` stretch in the voice map. `out`: its end, or up to 0.05 s after.
-  assemble.py makes the end wait for a trailing "s" or "t" by itself.
-- Said in pieces: one segment per piece, all of them kept. A retake replaces every earlier take of that line.
-- When the prompt corrects itself ("I should say..."), the corrected line is the script.
-- A quiet bit straight after the speaker with no pause is usually the speaker trailing off, not the prompt: keep it.
-- When unsure where a line ends, keep more. A little dead air is better than a clipped word.
-- `line` is the wording as the script has it ("RDLs", not "Fardios"): step 5 compares against it.
-- Unclear who is speaking? Look before deciding:
-  ```bash
-  PY SK/scripts/listen.py map "<clip or voice.wav>" 12 18              # loudness every 50 ms
-  PY SK/scripts/listen.py text "<clip or voice.wav>" 12.2-13.4 14.9-17   # what is said in those slices
-  ```
-Write the EDL for every clip of the folder, then cut them all in one go.
-
-Two optional fields, for the cases the defaults cannot handle (both come up in review rounds, see below):
-- `"exact": true`: cut this segment exactly at `in` and `out`. assemble.py does not move them, and the sound stops
-  exactly at `out` (the picture runs on to the next whole frame, in silence). For a cut that has to land within a
-  few hundredths of a second of the other voice.
-- `"clip": "<full path to another raw clip>"`: take this segment from that clip instead (a line recorded as a
-  separate "part 2" that belongs at the end of this edit). `in`/`out` are times in that clip. Its isolated voice is
-  found in that clip's own work folder; ingest it first.
+Without `--in` / `--out` it takes the proposal. `--line` is what the clip shows; it goes in the report. This
+writes `work/<clip>/edl.json` (one piece, `in` and `out` in clip seconds). After looking at every clip,
+`set "<EDITS>" --all` takes the proposal for each clip that has no `edl.json` yet.
 
 ### 4. Cut
 ```bash
-PY SK/scripts/assemble.py "<EDITS>" [--res 1080]
+PY SK/scripts/moves.py cut "<EDITS>" [--gpu]
 ```
 Cuts every clip that has an `edl.json` and no edit yet (`--redo` cuts again; an `edl.json` given by name is always
-cut). Size and frame rate are the clip's own; pass `--res 1080` only if the user wants smaller files. For 4K
-clips on a machine with an NVIDIA card add `--gpu`: the card encodes the picture, about 5 times faster (a block of
-4K 60 fps clips takes under 2 hours instead of about 8) at the same quality, with files about a quarter bigger. It prints
-each cut point it moved, and `check:` for what needs a look:
-- `quiet voice inside the segment`: the prompt is inside a kept stretch. Split the segment around it.
-- `quiet speech ... runs straight on ... kept`: a soft ending or the prompt. Look at the map; trim `out` if it is the prompt.
-- `pause inside the segment`: dead air, or a false start ("Make... Make those last reps"). Start after the pause, or split.
-- `may end mid-sound`: the cut lands in the middle of a word. Move `out` to the next pause.
-- `no loud-voice speech`: the segment holds only the quiet voice. Wrong times, or a `p` line was picked.
+cut). `--gpu` encodes on an NVIDIA card, about 3 times faster. The edit holds every picture of the clip from in
+to out, once, with the clip's own timing: nothing is re-timed. Do NOT cut movement clips with `assemble.py`: it
+snaps a phone's 59.8 pictures a second to 59.94 and doubles a picture every few seconds.
 
-### 5. Check every edit
+### 5. Check every trim
 ```bash
-PY SK/scripts/check_cuts.py "<EDITS>"
+PY SK/scripts/moves.py check "<EDITS>"
 ```
-For each edit:
-- `says:` must read as the script once through, against `planned:`: every line once, no prompt phrases, no
-  missing first words, no clipped endings. Whisper sometimes invents "Thank you." at the very end: check the map
-  there before treating it as real.
-- `check:` lines: quiet voice left in, a silence of 0.85 s or more (usually a prompt the transcript missed: find
-  it with `listen.py map` on the source and cut around it), or sound near full scale.
-- `check: the edit is N fps but its clip's frames come at M`: the picture has lost or gained frames (choppy). Never
-  send such an edit. `PY SK/scripts/assemble.py "<work>/edl.json" --same-cuts` cuts it again at the clip's rate
-  with exactly the same cuts and sound.
-- `check: the edit is 1920x1080 (landscape) but its clip plays at 1080x1920 (portrait)`: the clip's rotation flag
-  was missed and the picture is squashed or on its side. Never send such an edit. `--same-cuts` repairs it too.
-- Look at `work/<clip>/cut_check.jpg`: each pair is before | after a cut; the "after" frame must be a clean frame
-  of the speaker.
-Fix `edl.json`, then `assemble.py "<work>/edl.json"` and check again, until the edit is right.
+For each edit it prints its length against the clip and `check:` lines, and writes `work/<clip>/trim_check.jpg`.
+- Look at `trim_check.jpg` for every clip. Top row: the last removed pictures (red), then how the edit starts
+  (green). Bottom row: how the edit ends (green), then the first removed pictures (red). The first green picture
+  must be the settled start position; the last green picture the finished last rep; the red ones no part of a rep.
+- `repeating movement at ... is outside the trim`: a rep was left out. Right only for another take you chose not
+  to keep; say so in the report.
+- `the first / last picture of the edit is in the middle of movement`: the cut lands inside one continuous
+  movement. Look closer with `look`; move in / out to where it is still.
+- `the clip has N pictures between in and out but the edit has M`: pictures were dropped or doubled. Cut again
+  with `moves.py cut "<work>/edl.json"`.
+- `the edit is ... but its clip plays at ...`: the shape changed. Cut again the same way.
+Fix with `moves.py set "<work>" --in ... --out ...`, then `moves.py cut "<work>/edl.json"`, and check again.
 
 ### 6. Report
-Say how many clips were edited and where they are, each edit's length against its original, whether the audio is
-isolated or original, and list only the clips that need the user's eye and why (a take you were unsure about, a
-script line never said cleanly, voices too close to tell apart, a nearly empty clip, a gap in the numbering).
+For the test clips: the full path of each edit, its length against the original, what was trimmed off each end
+and why it ends where it does, and every judgement call (which take, a camera move, unracking kept). Then ask
+whether to cut the rest.
 
-## Fixing an existing edit (review rounds)
-The user has watched the edits and lists spots: "week 4 day 2 at 14 seconds I can hear him say 'or alternating'",
-"the end of 'six' is cut off". They hear 40 ms of the other voice, however quiet, and every clipped consonant.
-Read `references/review-rounds.md` first; in short:
+For a batch: how many were trimmed and where they are, and only the clips that need the user's eye and why (two
+takes, a camera move during the set, a clip that starts or stops inside a rep, no repeats found, a false start, a
+gap in the numbering).
 
-1. Change ONLY the spots named. "The rest are perfect" means every other line must come out the same as before.
-   Copy `edl.json` (and the edit, if they may want it back) before touching anything.
-2. Find the spot. The user's time is in the edit and good to about a second; `segments.json` has each segment's
-   first `frame` in the edit, so the join nearest that time gives the place in the clip.
-3. Look at it 10 ms at a time, in the clip's sound and in the finished edit:
-   ```bash
-   PY SK/scripts/listen.py close "<work>/voice.wav" 36.25 36.60
-   ```
-4. Move `in`/`out` to where the speaker's own sound starts or ends, and mark each segment you change
-   `"exact": true`. Where the other voice talks under the speaker's last "s", filter that fraction of a second
-   first: `PY SK/scripts/hiss_only.py "<work>" 38.21-38.32`.
-5. Cut again (`assemble.py "<work>/edl.json"`), then prove each spot from the finished file with
-   `listen.py close "<edit>" ...` and `check_cuts.py "<work>"`. A transcript that reads right is not proof: a 40 ms
-   blip is not a word.
-6. Report spot by spot what was done, and say plainly what could not be done (a script line the speaker never
-   said in any take cannot be cut in).
+## Fixing a trim the user has watched
+"IMG_6972 starts too late", "leave a bit more at the end of the squat", "that one should be the first take".
+1. Change only the clips named. Copy `edl.json` (and the edit, if they may want it back) first.
+2. The user's times are in the edit: clip time = `in` + edit time.
+3. `moves.py look` at the spot, `moves.py set "<work>" --in ... --out ...`, `moves.py cut "<work>/edl.json"`,
+   `moves.py check "<work>"`, and look at `trim_check.jpg`.
+4. "Tighter" or "looser" for the whole folder is a new lead / tail: shift every `in` and `out` by that much with
+   `set`, keeping each one off the movement next to it, rather than measuring again.
 
-### Edits cut before the frame-rate fix, or by anything else
-Blocks edited earlier can hold edits at the wrong rate (23-29 fps, one at 9, from 30 fps clips). Find and repair
-them without changing a single cut:
-```bash
-PY SK/scripts/check_cuts.py "<EDITS>" --no-text          # lists every edit whose rate is not its clip's
-PY SK/scripts/assemble.py "<EDITS>" --same-cuts          # or name only the flagged work/<clip>/edl.json files
-```
-`--same-cuts` repeats each edit's last cut from `segments.json` (same in/out, same sound), so approved edits stay
-approved; only the picture is made again.
-
-### Edits that were made elsewhere
-No work folder, only finished edits and the raw clips: run steps 1 and 2 on the raw clips, then
-```bash
-PY SK/scripts/match_edit.py "<EDITS>" --from "<folder holding the old edits>"
-```
-It lines each old edit's sound up against its raw clip and writes the `edl.json` that reproduces it (same takes,
-same order). Cut, check, and go on from there as with any edit.
-
-## Defaults that came out of real use (do not re-litigate)
-- Splice only. No zooms or any other visual change.
-- Someone reads the transcript and judges who is speaking. Loudness labels are a guide, not the decision.
-- The last clean take wins, even when an earlier one was also fine.
-- The isolated track is mono and its pauses are almost silent. That is expected.
-- Not a trace of the other voice, and no clipped word endings: the user hears both, at any length and any level.
-- In a review round, only what was named changes.
-- Output frame rate = input frame rate, for every clip. The user saw a 9 fps edit as "very choppy" at once.
-- Output shape = input shape, for every clip. Phone clips are portrait; a landscape edit of one is squashed.
+## Defaults (from the first run, on Cain's movement tutorials)
+- Trim only: one piece per clip, the clip's own pictures, timing, size, shape and sound.
+- Half a second of stillness before the first rep and after the last one, where the clip has it.
+- Someone looks at every sheet. The proposal is a guide, not the decision.
+- The last complete set wins when a clip holds two takes.
+- When unsure, keep more: dead air costs nothing under a voiceover, a clipped rep cannot be fixed by it.

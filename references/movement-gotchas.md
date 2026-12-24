@@ -1,0 +1,59 @@
+# Movement-trim gotchas (each one came up on the first folder)
+
+## Where the proposal goes wrong
+- **A camera that is moved during the set hides reps, with no warning.** IMG_6998 (seated cable row): the phone
+  was nudged twice in the first 8 seconds. Poses are matched picture against picture, so nothing before a nudge
+  matches anything after it: three real reps were marked "other movement" and the proposal started at 14.3 s
+  instead of 4.0 s. The only sign in `moves.txt` was a run of "other movement" lines travelling 45-53% of the
+  picture (a whole-picture shift) and `movement at ..., right before the first rep, is left out`. The sheet showed
+  it at once: arms pulled back inside red borders. This is why every red picture gets looked at.
+- **Small or slow movement.** A cable row seen from across the gym changes 2-4% of the picture; a squat close up
+  changes 15-30%. The levels for "moving" and "still" come down by themselves for such a clip (`moves.txt` prints
+  the ones used), but the slow half of a rep can still sit close to "still". Check on `ends.jpg` that the last rep
+  has fully returned, and use `look` when the pictures barely differ: its numbers show where the movement dies
+  away.
+- **Steps and shuffles look like "standing", and standing comes back all the time.** Stepping back from the rack
+  before a squat and stepping forward after it match the top of every rep roughly. They are told apart because
+  reps match each other much more closely; a piece that only matches roughly is left out and reported as
+  `it looks only roughly like the reps`. Look at each of those: a first rep done differently (from the floor, with
+  a pause, slower) can land there too.
+- **A movement done once that goes down and comes back** (bending to pick up dumbbells and standing up) has poses
+  that come back, like one rep. If it touches the set it is kept with it: look at the start.
+- **Unracking and re-racking.** On the incline press (IMG_6972) the lift-off and the re-rack match the reps only
+  roughly, so the proposal starts after the lift-off, with the bar already over the chest and no pause before the
+  first descent. The trim kept the lift-off and re-rack on purpose (`set --in 19.3 --out 37.0`).
+- **Two takes.** A short first attempt, a reset, then the full set. Both show as repeating movement; the proposal
+  takes the longer and prints `repeating movement also at ...`. `check` keeps printing it for the finished trim:
+  that line is expected there, and goes in the report.
+- **One rep, a hold, a carry, a stretch.** Nothing repeats, so there is no set to find: the proposal is first
+  movement to last movement and says so. Decide from the sheet.
+- **The clip starts or ends inside a rep.** `already moving at the first picture` / `still moving at the last
+  picture`. Nothing can bring back what was not recorded: keep to that edge and report it.
+- **Someone walking through the background** counts as movement. It usually shows as "other movement" inside or
+  beside the set and can shorten the lead or tail; it does not split a set unless it lasts a second or more.
+
+## Cutting
+- **The phone's "60 fps" is about 59.78, with uneven gaps** (most pictures 1/60 s apart, one in thirty 1/600 s
+  later). `moves.py cut` passes every picture through with its own time. `assemble.py` snaps the rate to 59.94 and
+  doubles a picture about every 6 seconds; `check_cuts.py` flags that on every clip. Movement clips are cut with
+  `moves.py cut` only.
+- **iPhone HDR clips** (HLG, 10 bit, stored on their side with a rotation flag) come out upright, 8 bit H.264,
+  still tagged HLG, the same as the coach edits. `check` compares the shape.
+- **in / out are clip seconds to a hundredth.** The edit starts on the first picture at or after `in` and ends on
+  the last one before `out`.
+- **The sound is the clip's own**, with 20-30 ms fades at both ends so it does not click. The voiceover replaces
+  it; nothing here cleans or removes it.
+
+## Reading the sheets
+- Times stamped on the pictures are clip seconds on `sheet.jpg`, `ends.jpg` and the red pictures of
+  `trim_check.jpg`; the green pictures of `trim_check.jpg` are seconds in the edit.
+- The dot font has no curves: 3 and 9, 0 and 8 look alike at a glance. Count along the row when it matters.
+- `sheet.jpg` shows two pictures a second: enough to see whether a rep is in red, not enough to place a cut. Place
+  cuts from `ends.jpg` or `look`.
+- A whole-picture shift between two neighbouring pictures (everything jumps, not just the person) is the camera,
+  not the exercise.
+
+## Speed
+- Measuring: about 10 s a clip with an NVIDIA card decoding, 20-30 s on the CPU. The pose comparison is every
+  picture against every other, so a clip of several minutes takes noticeably longer.
+- Cutting a 20 s 1080p60 clip: about 25 s with `--gpu`, about 90 s without.
