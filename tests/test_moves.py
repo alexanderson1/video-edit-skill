@@ -100,6 +100,14 @@ class Measuring(unittest.TestCase):
                          [(1, 10)])                         # a shallow dip is not a pause
 
 
+    def test_a_change_of_kind_inside_a_piece_splits_it(self):
+        back = np.array([True] * 16 + [False] * 14)
+        self.assertEqual(moves.split_at_change(back, 0, 30), [(0, 16, True), (16, 30, False)])
+        blip = np.array([True] * 10 + [False] * 2 + [True] * 10)                   # two pictures: not a change
+        self.assertEqual(moves.split_at_change(blip, 0, 22), [(0, 22, True)])
+        self.assertEqual(moves.split_at_change(np.array([False] * 9), 2, 9), [(2, 9, False)])
+
+
 @unittest.skipIf(np is None, 'numpy is not installed')
 class Proposal(unittest.TestCase):
     def test_walk_in_reps_walk_out(self):
@@ -114,6 +122,14 @@ class Proposal(unittest.TestCase):
         self.assertGreaterEqual(p['out'], last)
         self.assertLessEqual(p['out'], last + moves.TAIL + 0.15)
         self.assertEqual(moves.removed_reps(p['pieces'], p['in'], p['out']), [])
+
+    def test_the_last_rep_running_into_the_walk_off_is_cut_between_them(self):
+        pics, first, last = clip(hold=0.0)                          # no pause at all after the last rep
+        sm, moved, near = measure(pics)
+        p = moves.propose(moved, near, sm, len(pics) / FPS)
+        self.assertGreaterEqual(p['out'], last - 0.11)
+        self.assertLessEqual(p['out'], last + 0.4)                  # not on to the end of the clip
+        self.assertLess(p['out'], len(pics) / FPS - 1.0)
 
     def test_the_lead_stops_at_other_movement(self):
         pics, first, last = clip(wait=0.2, hold=0.2)                # he walks in and starts almost at once

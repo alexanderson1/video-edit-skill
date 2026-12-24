@@ -27,8 +27,8 @@ check  proves each trim from the finished file: trim_check.jpg (what was removed
        movement is left outside it and that neither end lands inside movement.
 
 How the movement is found: ten small pictures a second. "Moving" is how much of the picture changes from one to
-the next. A moving stretch is REPEATING when its poses come back at least a second later (a rep looks like the
-other reps), and "other" when they never do (walking to the camera happens once). The proposal is the longest
+the next. A moving stretch is REPEATING when its poses come back between one and eight seconds away (a rep looks
+like the reps around it), and "other" when they do not (walking to the camera happens once). The proposal is the longest
 run of repeating movement, from where its first rep starts moving to where its last one comes to rest, plus the
 lead and tail. It is a proposal: look at the sheets before `set`.
 """
@@ -53,10 +53,12 @@ START = 2.5       # % of the picture changing in a tenth of a second: something 
 LOW = 1.0         # ... and it is still moving until less than this changes
 #                   (both are lowered for a clip where little of the picture ever moves: see levels())
 JOIN = 2          # stretches of movement this many pictures apart are one stretch
-APART = 1.0       # a pose "comes back" when a picture at least this many seconds away shows it again
+APART = 1.0       # a pose "comes back" when a picture at least this many seconds away shows it again ...
+WITHIN = 8.0      # ... and at most this many: reps repeat soon, a pick-up and a put-down are a whole set apart
 SAME = (1.0, 1.5)  # ... within (this x the movement at that moment) + this, in % of the picture
 TIGHT = 1.6       # a piece whose poses come back this much less closely than the usual rep's is not a rep
-SMALL = 0.4       # repeating movement that travels under this share of the usual rep's distance is a fidget
+SMALL = 0.7       # repeating movement that travels under this share of the usual rep's distance is a fidget or
+#                   a step: the reps of one set all travel nearly the same distance (within a tenth, measured)
 DEEP = 0.35       # a dip to this share of the movement on both sides of it separates two pieces
 BREAK = 1.0       # this many seconds of other movement end a set
 REST = 8.0        # so does this long a rest between reps
@@ -81,15 +83,17 @@ def movement(sm):
 
 
 def nearest(sm, fps=FPS):
-    """For every picture: how different (% of the picture) the most similar picture at least APART seconds away
-    is. Small = this pose comes back somewhere else in the clip."""
+    """For every picture: how different (% of the picture) the most similar picture is that lies at least APART and
+    at most WITHIN seconds away. Small = this pose comes back soon, as a rep's does. The far limit matters: picking
+    the bar up before the set and putting it down after it mirror each other, a whole set apart."""
     n = len(sm)
     flat = sm.reshape(n, -1)
-    gap = max(1, round(APART * fps))
+    gap, reach = max(1, round(APART * fps)), max(2, round(WITHIN * fps))
     out = np.full(n, 100.0)
     for i in range(n):
-        d = (np.abs(flat - flat[i]) > LEVEL).mean(axis=1) * 100.0
-        d[max(0, i - gap + 1):i + gap] = 100.0
+        lo, hi = max(0, i - reach), min(n, i + reach + 1)
+        d = (np.abs(flat[lo:hi] - flat[i]) > LEVEL).mean(axis=1) * 100.0
+        d[max(0, i - gap + 1 - lo):i + gap - lo] = 100.0
         out[i] = d.min()
     return out
 
@@ -154,6 +158,34 @@ def split_at_pauses(moved, a, b, start=START):
     return out
 
 
+def split_at_change(back, a, b, fps=FPS):
+    """One piece [a, b) -> [(a, b, poses come back?)], cut where it changes from movement whose poses come back to
+    movement whose poses do not, or the other way (the last rep's return running straight on into putting the bar
+    down, with no pause to split at). A side shorter than 0.4 s does not count as a change."""
+    win, least = max(1, round(0.25 * fps)), max(2, round(0.4 * fps))
+    lab = [bool(np.mean(back[max(a, i - win):min(b, i + win + 1)]) >= 0.5) for i in range(a, b)]
+    parts, st = [], 0
+    for k in range(1, len(lab) + 1):
+        if k == len(lab) or lab[k] != lab[st]:
+            parts.append([a + st, a + k, lab[st]])
+            st = k
+    while len(parts) > 1:
+        k = min(range(len(parts)), key=lambda q: parts[q][1] - parts[q][0])
+        if parts[k][1] - parts[k][0] >= least:
+            break
+        q = parts[k - 1] if k > 0 else parts[k + 1]           # too short to mean anything: it joins its neighbour
+        q[0], q[1] = min(q[0], parts[k][0]), max(q[1], parts[k][1])
+        parts.pop(k)
+        merged = []
+        for part in parts:
+            if merged and merged[-1][2] == part[2]:
+                merged[-1][1] = part[1]
+            else:
+                merged.append(part)
+        parts = merged
+    return [(x, y, z) for x, y, z in parts]
+
+
 def far(sm, a, b):
     """How far the picture gets from where piece [a, b) began, in % of the picture: a rep goes a long way from its
     start, a shuffle of the feet does not."""
@@ -174,9 +206,10 @@ def pieces_of(moved, near, sm, fps=FPS, start=START, low=LOW):
     out = []
     for a, b in stretches(moved, start, low):
         for lo, hi in split_at_pauses(moved, a, b, start):
-            out.append({'a': int(lo), 'b': int(hi), 'kind': 'R' if np.mean(back[lo:hi]) >= 0.5 else 'N',
-                        'peak': float(moved[lo:hi].max()), 'far': far(sm, lo, hi),
-                        'match': float(np.median(near[lo:hi]))})
+            for x, y, comes_back in split_at_change(back, lo, hi, fps):
+                out.append({'a': int(x), 'b': int(y), 'kind': 'R' if comes_back else 'N',
+                            'peak': float(moved[x:y].max()), 'far': far(sm, x, y),
+                            'match': float(np.median(near[x:y]))})
     # a rep matches the other reps closely; a step or a shuffle only comes back roughly (it looks like "standing")
     reps = sorted(p['match'] for p in out if p['kind'] == 'R' and p['b'] - p['a'] >= 0.3 * fps)
     if reps:
@@ -298,8 +331,10 @@ def propose(moved, near, sm, dur, lead=LEAD, tail=TAIL, fps=FPS):
     # movement left out right beside the set is the one place a rep can be lost without a trace: a rep the camera
     # was moved during, or a first rep done differently, does not match the others
     for p in pieces:
-        if p['kind'] != 'N' or (p['b'] - p['a'] < 0.5 * fps and not p.get('loose')):
+        if p['kind'] == 'R' or (p['b'] - p['a'] < 0.5 * fps and not p.get('loose')):
             continue
+        if p['a'] >= a and p['b'] <= b:
+            continue                                   # inside the set: kept anyway
         if 0 <= a - p['b'] <= 1.5 * fps or 0 <= p['a'] - b <= 1.5 * fps:
             side = 'before the first' if p['b'] <= a else 'after the last'
             notes.append(f"movement at {t_start(p['a'], fps):.1f}-{t_end(p['b'], fps):.1f} s, right {side} rep, is left out"
