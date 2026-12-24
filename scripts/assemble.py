@@ -5,19 +5,26 @@ Usage:  PY assemble.py <Edits folder, or edl.json files ...> [--res 1080] [--red
 
 For every work/<clip>/edl.json found it writes "<clip> - Edit.mp4" beside the work folder:
   [{"id": "s1", "in": 12.66, "out": 15.72, "line": "Today we've got RDLs and hamstring curls."}, ...]
-in/out are seconds in the original clip. Segments play in the order listed.
+in/out are seconds in the original clip. Segments play in the order listed. Two optional fields per segment:
+  "exact": true    cut exactly at in/out: no automatic moving, and the sound stops exactly at `out` (the picture runs
+                   on to the next whole frame, in silence). For cuts within a few hundredths of a second of the
+                   other voice, placed by hand with `listen.py close`.
+  "clip": "<path>" take this segment from another raw clip (a "part 2" that belongs in this edit). in/out are times
+                   in that clip, used exactly as written. Its isolated voice comes from that clip's own work folder.
 
   * The picture comes from the original, at its own size and frame rate (--res 1080 scales the short side down).
     iPhone clips stored sideways with a rotation flag come out upright.
   * The sound is the isolated voice (work/<clip>/voice.wav) when isolate.py made one, else the original audio.
     --original-audio forces the original.
-  * Every in/out point goes through voices.clamp: it is moved off quiet-voice speech and waits for a trailing "s"
+  * Every in/out point (except in "exact" and "clip" segments) goes through voices.clamp: it is moved off quiet-voice speech and waits for a trailing "s"
     or "t" to die away. Each change is printed. Lines starting "check:" need a look (listen.py map).
-  * Each segment is a whole number of frames with 20-30 ms audio fades, so the joins do not click or drift.
+  * Each segment is a whole number of frames with 20-30 ms audio fades, so the joins do not click or drift. Its
+    sound is that long too, so it really ends up to half a frame before or after `out`, unless it is "exact".
 Writes work/<clip>/segments.json: the in/out actually used and each segment's first frame in the edit.
 A clip that already has an edit is skipped unless --redo. The originals are only read.
 """
 import argparse
+import math
 import os
 import subprocess
 import sys
@@ -59,6 +66,42 @@ def video_info(fp, f):
     return w, h, nice_fps(out[2] if len(out) > 2 else '')
 
 
+def seg_plan(s, e, fps, exact):
+    """-> (video frames, seconds the segment takes in the edit, audio filter) for the stretch s..e of a clip.
+    Normally the sound is as long as the picture: a whole number of frames, the nearest to e - s, so it ends up to
+    half a frame before or after e. Exact: the sound stops (and its fade-out ends) at e itself; the picture runs to
+    the next whole frame and the rest of that frame is silent. Either way sound and picture are equally long."""
+    length = e - s
+    if exact:
+        n = max(1, math.ceil(length * fps - 1e-3))
+        d = n / fps
+        return n, d, (f'atrim=end={length:.6f},afade=t=in:d=0.02,afade=t=out:st={max(0.0, length - 0.03):.4f}:d=0.03,'
+                      f'apad,atrim=end={d:.6f}')
+    n = max(1, round(length * fps))
+    d = n / fps
+    return n, d, f'apad,atrim=end={d:.6f},afade=t=in:d=0.02,afade=t=out:st={max(0.0, d - 0.03):.3f}:d=0.03'
+
+
+def other_clip(seg, work, isolated, fp, W, H):
+    """A segment with "clip": -> (that clip, its sound file or None for its own audio, error text or None)."""
+    c = os.path.abspath(skillenv.path_arg(str(seg['clip'])))
+    if not os.path.isfile(c):
+        return c, None, f"its clip is not there: {c}"
+    w2, h2, _ = video_info(fp, c)
+    if abs(w2 * H - h2 * W) > 0.01 * h2 * W:
+        return c, None, f"its clip is {w2}x{h2}, a different shape from this edit's {W}x{H}"
+    if not isolated:
+        return c, None, None
+    v = skillenv.path_arg(str(seg['voice'])) if seg.get('voice') else None
+    if not v:
+        w2 = skillenv.work_for_clip(c, work)
+        v = os.path.join(w2, 'voice.wav') if w2 else None
+    if not v or not os.path.isfile(v):
+        return c, None, (f"no isolated voice for {os.path.basename(c)}: run isolate.py and ingest.py on it first "
+                         '(or cut this edit with --original-audio)')
+    return c, v, None
+
+
 def frames(fp, f):
     out = subprocess.run([fp, '-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_packets',
                           '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')[0]
@@ -92,23 +135,32 @@ def assemble(work, ff, fp, res, original_audio):
         hiss = voices.hiss_envelope(audio or clip, tmp)
         parts, meta, frame = [], [], 0
         for k, seg in enumerate(edl):
-            s, e, notes = voices.clamp(units, float(seg['in']), float(seg['out']), dur or float(seg['out']), hiss)
+            sclip, saudio = clip, audio
+            if seg.get('clip'):
+                sclip, saudio, err = other_clip(seg, work, bool(audio), fp, W, H)
+                if err:
+                    print(f"FAILED segment {seg.get('id', k + 1)}: {err}")
+                    return False
+            exact = bool(seg.get('exact') or seg.get('clip'))
+            if exact:
+                s, e, notes = float(seg['in']), float(seg['out']), []
+            else:
+                s, e, notes = voices.clamp(units, float(seg['in']), float(seg['out']), dur or float(seg['out']), hiss)
             for n in notes:
                 moved = n.startswith(('start moved', 'end moved'))
                 print(f"  {'      ' if moved else 'check:'} {seg.get('id', k + 1)}: {n}", flush=True)
-            n = max(1, round((e - s) * fps))
-            d = n / fps
+            n, d, af = seg_plan(s, e, fps, exact)
             out = os.path.join(tmp, f'seg_{k:03d}.mov')
-            cmd = [ff, '-loglevel', 'error', '-y', '-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', clip]
+            cmd = [ff, '-loglevel', 'error', '-y', '-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', sclip]
             if audio:
-                cmd += ['-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', audio]
+                cmd += ['-ss', f'{s:.3f}', '-t', f'{d + 0.5:.3f}', '-i', saudio or sclip]
             cmd += ['-map', '0:v:0', '-map', '1:a:0' if audio else '0:a:0',
                     # the frame count is cut in the filter, not with -frames:v: that option ends the whole output as
                     # soon as the last frame is written, up to ~0.1 s before the sound is, and every such segment
                     # then pulls the sound of all later ones ahead of the picture
                     '-vf', f'scale={W}:{H}:flags=lanczos,setsar=1,fps={fn}/{fd}:start_time=0,trim=end_frame={n}',
                     # exactly d seconds of sound, so sound and picture stay together across every join; no clicks
-                    '-af', f'apad,atrim=end={d:.6f},afade=t=in:d=0.02,afade=t=out:st={max(0.0, d - 0.03):.3f}:d=0.03',
+                    '-af', af,
                     '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p',
                     '-c:a', 'pcm_s16le', '-ar', '48000', out]
             r = subprocess.run(cmd, **skillenv.TEXT)

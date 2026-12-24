@@ -9,6 +9,9 @@
   points from them.
 - The speaker may trail off at the end of a line, and whisper sometimes misses a soft phrase. A quiet bit straight
   after the speaker with no pause is usually still the speaker. clamp keeps it and prints a note.
+- That same quiet bit can be the prompt starting his next line 10-30 ms after her last sound, or under her last
+  "s". Loudness cannot tell the two apart there; pitch can: `listen.py close` shows a steady lower pitch starting
+  where hers stops. The user hears every one of these. `references/review-rounds.md` has the patterns.
 - A clip with one speaker (a program overview read alone) shows soft sentence endings as a "quiet voice" a few dB
   down. ingest.py detects this (the quiet voice hardly speaks) and marks every line M.
 - Slices of the quiet prompt often transcribe garbled ("King Cross" for "hip thrusts") or with an invented "Bye."
@@ -21,6 +24,17 @@
   in the voice map, not on the word time.
 - Word endings like "s", "sh", "f" and "t" barely show in the speech band. assemble.py follows the hiss band and
   moves the end out until the sound has died away; it prints every move.
+- Words that end in a stop and a hiss ("six", "seconds", "minutes", "next", "left") have 0.05-0.12 s of silence
+  before the final sound. The automatic wait stops at that silence and the word comes out as "si-". Check these
+  endings with `listen.py close` and set `out` after the release, with `"exact": true`.
+- A segment's sound is a whole number of video frames, so it really ends up to half a frame (17 ms at 30 fps)
+  before or after `out`. Where the prompt follows within a few hundredths of a second that is the difference
+  between clean and audible: mark the segment `"exact": true` and the sound stops at `out`.
+- The speaker sometimes runs on into the next line in a low voice and then says it again properly. Moving `out`
+  later to "finish the word" there pulls in the first words of the retake's line twice. Never extend past the end
+  of the current word.
+- A transcript of the edit that reads right does not prove the cuts. 40 ms of the other voice is not a word, and a
+  word cut at its last consonant still transcribes whole.
 - Whisper invents "Thank you." or "We'll be right back." at the end of a file, more so on isolated audio where the
   pauses are near silent, and more so with the large models. Check the loudness there before believing it.
 - Lines said in pieces need one segment per piece. One long segment across a pause keeps the dead air and can
@@ -35,6 +49,9 @@
   out of sync by the end, so cut it with `--original-audio`.
 - Gym music sits well above -38 dB, so a fixed silence threshold finds no pauses in the original audio. The
   pauses in transcript.txt are measured against each clip's own background level instead.
+
+- When the prompt talks under the speaker's final "s" there is no clean cut point. `hiss_only.py` leaves only the
+  sound above ~3 kHz in that fraction of a second of voice.wav: her hiss stays, his voice goes.
 
 ## Video
 - iPhone clips are stored sideways with a rotation flag. ffmpeg turns them upright when decoding; assemble.py

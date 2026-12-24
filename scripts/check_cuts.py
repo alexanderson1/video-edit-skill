@@ -78,7 +78,11 @@ def check(work, ff, model, name):
 
     units = voices.units_from(skillenv.read_json(os.path.join(work, 'voices.json'), {}))
     for s in segs:
-        for u in units:
+        seg_units = units
+        if s.get('clip'):     # a segment taken from another clip is judged by that clip's own voices
+            w2 = skillenv.work_for_clip(s['clip'], work)
+            seg_units = voices.units_from(skillenv.read_json(os.path.join(w2, 'voices.json'), {})) if w2 else []
+        for u in seg_units:
             ov = min(u['e'], s['out']) - max(u['s'], s['in'])
             if not u['near'] and u['e'] - u['s'] >= 0.3 and ov >= 0.2:
                 at = s['frame'] / fps + max(0.0, u['s'] - s['in'])

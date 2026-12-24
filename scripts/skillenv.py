@@ -400,6 +400,35 @@ def find_work(inputs, marker):
     return list(dict.fromkeys(found))
 
 
+def work_for_clip(clip, near_work):
+    """The work folder that ingest.py made for another raw clip: looked for beside `near_work` first, then anywhere
+    under the same Edits folder. None when that clip was never ingested."""
+    want = os.path.normcase(os.path.abspath(clip))
+
+    def is_it(d):
+        src = read_json(os.path.join(d, 'source.json'), {}) or {}
+        return bool(src.get('clip')) and os.path.normcase(os.path.abspath(src['clip'])) == want
+
+    beside = os.path.dirname(os.path.abspath(near_work))
+    try:
+        for name in sorted(os.listdir(beside)):
+            if is_it(os.path.join(beside, name)):
+                return os.path.join(beside, name)
+    except OSError:
+        return None
+    top = beside
+    while not is_edits_dir(os.path.basename(top)):
+        up = os.path.dirname(top)
+        if up == top:
+            return None
+        top = up
+    for d, subs, names in os.walk(top):
+        subs.sort()
+        if 'source.json' in names and is_it(d):
+            return d
+    return None
+
+
 def read_json(path, default=None):
     try:
         with open(path, encoding='utf-8') as fh:

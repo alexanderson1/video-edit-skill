@@ -6,6 +6,12 @@
       row label is the time of its first value. The loud voice and the quiet one show as two clear levels.
   PY listen.py text FILE [START-END ...] [--model NAME] [--prompt "RDLs, Lana"]
       Transcribe just those slices, or the whole file when no slices are given.
+  PY listen.py close FILE START END [--step 0.01]
+      A fraction of a second, one row per 10 ms: the sound under 500 Hz (voicing), 500-2500 Hz (vowels) and above
+      2500 Hz (the hiss of "s", "t", "k", "f"), in dB, and the pitch where it is voiced. For placing a cut within a
+      few hundredths of a second of the other voice: a steady lower pitch starting right where the speaker's own
+      stops is the prompt; silence and then a burst in `high` is the end of "six" or "next", still to come.
+      Read references/review-rounds.md for the patterns.
 
 FILE is a clip, an edit, or a work/<clip>/voice.wav. Slices of the quiet prompt often come back garbled, or with
 an invented "Bye." on the end: use them to tell who is speaking, not for the script's wording.
@@ -35,6 +41,11 @@ def main():
     t.add_argument('slices', nargs='*', metavar='START-END')
     t.add_argument('--model')
     t.add_argument('--prompt')
+    c = sub.add_parser('close')
+    c.add_argument('file')
+    c.add_argument('start', type=float)
+    c.add_argument('end', type=float)
+    c.add_argument('--step', type=float, default=0.01)
     a = ap.parse_args()
     f = skillenv.path_arg(a.file)
     if not os.path.exists(f):
@@ -48,6 +59,13 @@ def main():
             first, last = max(0, round(a.start / a.step)), min(len(db), round(a.end / a.step))
             for i in range(first, last, 10):
                 print(f'{i * a.step:7.2f}  ' + ' '.join(f'{x:4.0f}' for x in db[i:min(i + 10, last)]))
+            return
+        if a.cmd == 'close':
+            import closeup
+            x, rate = closeup.read_wav(voices.to_wav(f, os.path.join(tmp, 'c.wav')))
+            print('   time    low   mid  high  pitch')
+            for t, low, mid, high, pitch in closeup.rows(x, rate, max(0.0, a.start), a.end, a.step):
+                print(f'{t:7.2f}  {low:5.0f} {mid:5.0f} {high:5.0f}  ' + (f'{pitch:5.0f}' if pitch else '    .'))
             return
         model, name, device = skillenv.load_whisper(a.model)
         wav = voices.to_wav(f, os.path.join(tmp, 'a.wav'))

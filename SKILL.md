@@ -15,7 +15,8 @@ only the speaker: the louder voice. The scripts tell the two voices apart by lou
 read the transcript and decide which takes stay. A clip with one voice works the same way (every line is the
 speaker's).
 
-Read `references/gotchas.md` before the first edit. `SK` is this skill's folder (the one holding this SKILL.md),
+Read `references/gotchas.md` before the first edit, and `references/review-rounds.md` before fixing edits the
+user has reviewed. `SK` is this skill's folder (the one holding this SKILL.md),
 as a full path.
 
 ## Step 0: Setup (every run, a few seconds)
@@ -97,6 +98,14 @@ of each script line. Only `M` lines are candidates.
   ```
 Write the EDL for every clip of the folder, then cut them all in one go.
 
+Two optional fields, for the cases the defaults cannot handle (both come up in review rounds, see below):
+- `"exact": true`: cut this segment exactly at `in` and `out`. assemble.py does not move them, and the sound stops
+  exactly at `out` (the picture runs on to the next whole frame, in silence). For a cut that has to land within a
+  few hundredths of a second of the other voice.
+- `"clip": "<full path to another raw clip>"`: take this segment from that clip instead (a line recorded as a
+  separate "part 2" that belongs at the end of this edit). `in`/`out` are times in that clip. Its isolated voice is
+  found in that clip's own work folder; ingest it first.
+
 ### 4. Cut
 ```bash
 PY SK/scripts/assemble.py "<EDITS>" [--res 1080]
@@ -129,13 +138,40 @@ Say how many clips were edited and where they are, each edit's length against it
 isolated or original, and list only the clips that need the user's eye and why (a take you were unsure about, a
 script line never said cleanly, voices too close to tell apart, a nearly empty clip, a gap in the numbering).
 
-## Fixing an existing edit
-The user names an edit and what is wrong. Open its `work/<clip>/edl.json` and `transcript.txt`, change the
-segments, run `assemble.py "<work>/edl.json"` and `check_cuts.py "<work>"`. To keep the old version, copy the
-edit to a new name first: assemble overwrites it.
+## Fixing an existing edit (review rounds)
+The user has watched the edits and lists spots: "week 4 day 2 at 14 seconds I can hear him say 'or alternating'",
+"the end of 'six' is cut off". They hear 40 ms of the other voice, however quiet, and every clipped consonant.
+Read `references/review-rounds.md` first; in short:
+
+1. Change ONLY the spots named. "The rest are perfect" means every other line must come out the same as before.
+   Copy `edl.json` (and the edit, if they may want it back) before touching anything.
+2. Find the spot. The user's time is in the edit and good to about a second; `segments.json` has each segment's
+   first `frame` in the edit, so the join nearest that time gives the place in the clip.
+3. Look at it 10 ms at a time, in the clip's sound and in the finished edit:
+   ```bash
+   PY SK/scripts/listen.py close "<work>/voice.wav" 36.25 36.60
+   ```
+4. Move `in`/`out` to where the speaker's own sound starts or ends, and mark each segment you change
+   `"exact": true`. Where the other voice talks under the speaker's last "s", filter that fraction of a second
+   first: `PY SK/scripts/hiss_only.py "<work>" 38.21-38.32`.
+5. Cut again (`assemble.py "<work>/edl.json"`), then prove each spot from the finished file with
+   `listen.py close "<edit>" ...` and `check_cuts.py "<work>"`. A transcript that reads right is not proof: a 40 ms
+   blip is not a word.
+6. Report spot by spot what was done, and say plainly what could not be done (a script line the speaker never
+   said in any take cannot be cut in).
+
+### Edits that were made elsewhere
+No work folder, only finished edits and the raw clips: run steps 1 and 2 on the raw clips, then
+```bash
+PY SK/scripts/match_edit.py "<EDITS>" --from "<folder holding the old edits>"
+```
+It lines each old edit's sound up against its raw clip and writes the `edl.json` that reproduces it (same takes,
+same order). Cut, check, and go on from there as with any edit.
 
 ## Defaults that came out of real use (do not re-litigate)
 - Splice only. No zooms or any other visual change.
 - Someone reads the transcript and judges who is speaking. Loudness labels are a guide, not the decision.
 - The last clean take wins, even when an earlier one was also fine.
 - The isolated track is mono and its pauses are almost silent. That is expected.
+- Not a trace of the other voice, and no clipped word endings: the user hears both, at any length and any level.
+- In a review round, only what was named changes.

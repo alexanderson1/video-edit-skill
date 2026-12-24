@@ -67,6 +67,16 @@ the wk4day2 edit cuts off "sets" at the end of the third line
 ```
 Claude fixes that edit and cuts it again.
 
+```
+week 4 day 2 at 14 seconds I can hear him say "or alternating", and "six" is cut off in the overview at 5 seconds
+```
+A review round: Claude changes only the spots named, placing each cut to the hundredth of a second, and proves them from the finished file. `references/review-rounds.md` holds what several such rounds taught.
+
+```
+here are the edits someone else made, fix these
+```
+Edits that came without their working files: `match_edit.py` lines each one up against its raw clip and recovers the edit list, so fixes start from the same takes.
+
 Running the steps by hand (`PY` is the `python` value in `.platform.json`):
 
 ```bash
@@ -75,7 +85,13 @@ PY scripts/ingest.py   "<folder>" --edits "<Edits>"
 # write work/<clip>/edl.json for each clip
 PY scripts/assemble.py "<Edits>"
 PY scripts/check_cuts.py "<Edits>"
+
+# for fixing reviewed edits
+PY scripts/listen.py close "<work>/voice.wav" 36.25 36.60        # the sound 10 ms at a time: who is it, where does the word end
+PY scripts/hiss_only.py "<work>" 38.21-38.32                     # the prompt talks under her last "s": keep only the hiss there
+PY scripts/match_edit.py "<Edits>" --from "<old edits folder>"   # recover edl.json from edits made elsewhere
 ```
+A segment in `edl.json` can carry `"exact": true` (cut exactly at in/out, the sound stops at `out`) and `"clip": "<another raw clip>"` (a line taken from a different clip, such as a separate "part 2").
 
 ---
 
@@ -84,6 +100,7 @@ PY scripts/check_cuts.py "<Edits>"
 ```bash
 python3 -m unittest discover tests
 ```
+(The close-up, hiss filter and old-edit matcher tests need numpy and are skipped without it; run them with the skill's own Python.)
 
 These cover the loudness logic on synthetic audio, the `Edits/` layout and the per-machine choices by simulation. They do not prove the GPU path: only a run on the Linux machine does.
 
