@@ -144,6 +144,16 @@ class SameCuts(unittest.TestCase):
             self.assertIn(f"atrim=end={g['out'] - g['in']:.6f}", af)
             self.assertLess(abs(d - (g['out'] - g['in'])), 1 / 30 + 1e-3)
 
+    def test_a_hair_of_a_rate_change_keeps_the_frame_counts(self):
+        last = dict(self.LAST, fps=[30000, 1001])
+        edl = assemble.same_cuts(last, 30.0)
+        n = [assemble.seg_plan(g['in'], g['out'], 30.0, True)[0] for g in edl]
+        self.assertEqual(n[0], 49)                                   # 29.97 -> 30: the same 49 frames, no added pause
+        self.assertAlmostEqual(edl[0]['out'], 3.56 + 49 / 30, places=3)
+        self.assertEqual(edl[1]['out'], 9.444)                       # an exact segment still ends where it was told to
+        far = assemble.same_cuts(self.LAST, 30.0)                    # 27 -> 30: the sound keeps its full length
+        self.assertAlmostEqual(far[0]['out'], 3.56 + 49 / 27, places=3)
+
     def test_cutting_the_same_cuts_twice_changes_nothing(self):
         once = assemble.same_cuts(self.LAST)
         again = {'fps': [30, 1], 'segments': [dict(g, frame=0, frames=assemble.seg_plan(g['in'], g['out'], 30.0, True)[0])

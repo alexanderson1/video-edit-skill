@@ -143,10 +143,14 @@ def other_clip(seg, work, isolated, fp, W, H):
     return c, v, None
 
 
-def same_cuts(rec):
+def same_cuts(rec, fps_now=0.0):
     """segments.json of the last cut -> an edit list that repeats it: every segment exact, ending where its sound
-    ended then (a normal segment's sound was a whole number of frames at the rate of that cut)."""
+    ended then (a normal segment's sound was a whole number of frames at the rate of that cut).
+    When the rate is now a hair different (29.97 then, 30 now) a normal segment keeps its number of frames instead,
+    so the pacing stays as it was: its sound ends a thousandth of its length earlier, 2 ms on a 2 s line."""
     fps = rec['fps'][0] / rec['fps'][1]
+    if fps_now and abs(fps_now / fps - 1) < 0.005:
+        fps = fps_now
     edl = []
     for g in rec['segments']:
         seg = {k: g[k] for k in ('id', 'line', 'clip', 'voice') if k in g}
@@ -165,8 +169,8 @@ def frames(fp, f):
 def assemble(work, ff, fp, res, original_audio, same=False):
     src = skillenv.read_json(os.path.join(work, 'source.json'))
     edl = skillenv.read_json(os.path.join(work, 'edl.json'))
+    last = skillenv.read_json(os.path.join(work, 'segments.json')) if same else None
     if same:
-        last = skillenv.read_json(os.path.join(work, 'segments.json'))
         if not last or not last.get('segments'):
             print(f'FAILED {work}: --same-cuts needs the segments.json of an earlier cut')
             return False
@@ -187,6 +191,8 @@ def assemble(work, ff, fp, res, original_audio, same=False):
         k = res / min(W, H)
         W, H = round(W * k / 2) * 2, round(H * k / 2) * 2
     fps = fn / fd
+    if same:
+        edl = same_cuts(last, fps)
     print(f"{os.path.basename(clip)} -> {os.path.basename(edit)}   {W}x{H} {fps:.2f} fps, "
           f"{'isolated voice' if audio else 'original audio'}", flush=True)
 
