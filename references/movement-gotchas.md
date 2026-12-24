@@ -23,6 +23,13 @@
   instead of 4.0 s. The only sign in `moves.txt` was a run of "other movement" lines travelling 45-53% of the
   picture (a whole-picture shift) and `movement at ..., right before the first rep, is left out`. The sheet showed
   it at once: arms pulled back inside red borders. This is why every red picture gets looked at.
+- **A slow camera drift does not show in the numbers.** IMG_7007 (forearm plank): the framing slid sideways by
+  about 4% of the picture's width over the first five seconds of the hold while "% of the picture changing" read
+  0-4 and `moves.txt` said "still". It shows on a `look` strip at one picture a second (the rack upright and the
+  feet both shift), and on IMG_7005 (sit-up) a second, smaller slide came four seconds after the pan seemed to
+  end. The trim starts after the camera has stopped, so compare the background of the first kept picture with one
+  from the middle of the set before trusting a start that follows a camera move. A drift of about 1% during the
+  first rep was accepted by the user (IMG_6998); 2-4% was not left in.
 - **Small or slow movement.** A cable row seen from across the gym changes 2-4% of the picture; a squat close up
   changes 15-30%. The levels for "moving" and "still" come down by themselves for such a clip (`moves.txt` prints
   the ones used), but the slow half of a rep can still sit close to "still". Check on `ends.jpg` that the last rep
