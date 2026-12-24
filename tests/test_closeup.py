@@ -104,7 +104,11 @@ class RealFrameRate(unittest.TestCase):
 
     def test_a_header_that_is_right_is_kept(self):
         self.assertEqual(assemble.pick_fps('30000/1001', assemble.fps_from_times(self.times(29.97))), (30000, 1001))
-        self.assertEqual(assemble.pick_fps('2997/100', 30.0), (30000, 1001))    # 29.97 and 30 are told apart by the header
+        self.assertEqual(assemble.pick_fps('2995/100', assemble.fps_from_times(self.times(30))), (30, 1))   # header a hair off
+        self.assertEqual(assemble.pick_fps('30/1', assemble.fps_from_times(self.times(29.97))), (30000, 1001))
+        self.assertEqual(assemble.pick_fps('5996/100', 59.935), (60000, 1001))     # an iPhone's 60
+        self.assertEqual(assemble.pick_fps('24/1', 23.99), (24, 1))
+        self.assertEqual(assemble.pick_fps('30/1', 28.4), (28, 1))                 # truly non-standard: nearest whole rate
         self.assertEqual(assemble.pick_fps('24000/1001', assemble.fps_from_times(self.times(23.976))), (24000, 1001))
         self.assertEqual(assemble.pick_fps('60/1', 60.0), (60, 1))
 
@@ -153,8 +157,11 @@ class EditRateIsTheClipRate(unittest.TestCase):
         self.assertTrue(check_cuts.rate_differs(9.0, 30.0))
         self.assertTrue(check_cuts.rate_differs(27.0, 30.0))
         self.assertTrue(check_cuts.rate_differs(29.0, 30.0))
-        self.assertFalse(check_cuts.rate_differs(29.97, 30.0))
-        self.assertFalse(check_cuts.rate_differs(23.976, 24.0))
+        self.assertTrue(check_cuts.rate_differs(29.97, 30.0))       # a frame lost every 33 s
+        self.assertTrue(check_cuts.rate_differs(23.976, 24.0))
+        self.assertFalse(check_cuts.rate_differs(30.0, 30.0))
+        self.assertFalse(check_cuts.rate_differs(59.9401, 59.935))  # a phone's 60 against 60000/1001
+        self.assertFalse(check_cuts.rate_differs(24.0, 23.99))
         self.assertFalse(check_cuts.rate_differs(30.0, 0.0))      # the clip could not be read: nothing to compare
 
 

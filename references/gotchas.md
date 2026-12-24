@@ -56,8 +56,9 @@
 ## Video
 - iPhone clips are stored sideways with a rotation flag. ffmpeg turns them upright when decoding; assemble.py
   swaps width and height to match. Never add a transpose.
-- Phones record at a slightly variable rate (29.97-30.0). assemble.py snaps to the nearest standard rate and
-  makes every segment a whole number of frames, with exactly that much sound, so picture and sound stay together
+- Phones record at a slightly variable rate (29.97-30.0). assemble.py snaps to the standard rate nearest to the
+  measured frame spacing (not to the header's average: a header saying 29.95 over frames that come at exactly 30
+  is 30, and cutting it at 29.97 loses a frame every 33 s) and makes every segment a whole number of frames, with exactly that much sound, so picture and sound stay together
   across any number of cuts.
 - A clip's header can give a wrong average frame rate: 8.5 or 27 for footage shot at 30 (trimmed on the phone, or
   one frame held for a long time). Cutting at that rate drops frames; at 9 fps the edit is a slideshow, at 27 it

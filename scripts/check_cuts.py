@@ -60,8 +60,9 @@ def peak(ff, edit):
 
 
 def rate_differs(edit_fps, clip_fps):
-    """More than 1% apart: 29.97 against 30 is the same footage, 27 against 30 has lost frames."""
-    return clip_fps > 0 and edit_fps > 0 and abs(edit_fps - clip_fps) / clip_fps > 0.01
+    """More than 0.05% apart. 29.97 against 30 counts: it is a frame lost every 33 s. A phone's 59.935 against
+    59.94 does not."""
+    return clip_fps > 0 and edit_fps > 0 and abs(edit_fps - clip_fps) / clip_fps > 0.0005
 
 
 def fps_problem(planned_fps, edit, clip):

@@ -55,15 +55,17 @@ def nice_fps(text):
 
 
 def real_fps(fp, f, seconds=20):
-    """Frames per second as the frames of the first 20 s are actually spaced (the middle gap between one frame and
-    the next), or 0 when that cannot be read. The header's average can be far off: a clip trimmed on the phone, or
-    with one frame held for a long time, reports 8.5 or 27 for footage shot at 30."""
+    """Frames per second as the frames of the first 20 s are actually spaced, or 0 when that cannot be read.
+    The header's average can be far off (a clip trimmed on the phone, or with one frame held for a long time,
+    reports 8.5 or 27 for footage shot at 30) or slightly off (29.95 for frames that come at exactly 30)."""
     out = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-read_intervals', f'%+{seconds}',
                           '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', f], **skillenv.TEXT).stdout
     return fps_from_times(out.split())
 
 
 def fps_from_times(texts):
+    """Frame times -> frames per second: one over the average gap between a frame and the next, leaving out the
+    odd gaps (a held frame, a dropped one). Fine enough to tell 29.97 from 30."""
     times = []
     for t in texts:
         try:
@@ -74,18 +76,19 @@ def fps_from_times(texts):
     gaps = sorted(b - a for a, b in zip(times, times[1:]) if b - a > 1e-6)
     if len(gaps) < 10:
         return 0.0
-    return 1.0 / gaps[len(gaps) // 2]
+    middle = gaps[len(gaps) // 2]
+    usual = [g for g in gaps if abs(g - middle) < 0.2 * middle]
+    return len(usual) / sum(usual)
 
 
 def pick_fps(avg_text, real):
-    """The header's average rate when it is a standard rate and the frames really come at that pace; else the pace
-    they really come at, as the nearest standard rate. A wrong rate drops frames: 9 fps from 30 is a slideshow."""
-    by_header = nice_fps(avg_text)
+    """The rate to cut at: the standard rate nearest to the pace the frames really come at (`real`), so that the
+    edit plays at its clip's own rate. The header's average decides only when the pace could not be measured.
+    A wrong rate drops frames: 9 fps from 30 is a slideshow, 29.97 from 30 loses a frame every 33 s."""
     if real <= 0:
-        return by_header
-    if by_header in COMMON_FPS and abs(by_header[0] / by_header[1] - real) / real < 0.03:
-        return by_header
-    return nice_fps(f'{real:.4f}/1')
+        return nice_fps(avg_text)
+    best = min(COMMON_FPS, key=lambda r: abs(r[0] / r[1] - real))
+    return best if abs(best[0] / best[1] - real) / real < 0.003 else (max(1, round(real)), 1)
 
 
 def video_info(fp, f):
