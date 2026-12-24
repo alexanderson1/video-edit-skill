@@ -13,6 +13,7 @@ For every edit that assemble.py wrote (found through work/<clip>/segments.json):
        - quiet-voice speech inside a kept segment (the prompt got in)
        - a silence of 0.85 s or more inside the edit (usually a prompt the transcript missed, or dead air)
        - sound peaking close to full scale
+       - an edit whose frame rate is not its clip's own (cut it again: assemble.py --same-cuts)
 Nothing is changed. Fix edl.json and run assemble.py again.
 """
 import argparse
@@ -24,6 +25,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import assemble  # noqa: E402
 import skillenv  # noqa: E402
 import voices  # noqa: E402
 
@@ -57,6 +59,22 @@ def peak(ff, edit):
     return float(m.group(1)) if m else None
 
 
+def rate_differs(edit_fps, clip_fps):
+    """More than 1% apart: 29.97 against 30 is the same footage, 27 against 30 has lost frames."""
+    return clip_fps > 0 and edit_fps > 0 and abs(edit_fps - clip_fps) / clip_fps > 0.01
+
+
+def fps_problem(planned_fps, edit, clip):
+    """The edit must play at the rate its clip's frames come at. -> text of the problem, or None."""
+    fp = skillenv.tool('ffprobe')
+    real = assemble.real_fps(fp, clip) if os.path.isfile(clip) else 0.0
+    got = assemble.real_fps(fp, edit) or planned_fps
+    if rate_differs(got, real):
+        return (f"the edit is {got:.2f} fps but its clip's frames come at {real:.2f}: frames were dropped or doubled. "
+                'Cut it again with assemble.py --same-cuts (same cuts, same sound)')
+    return None
+
+
 def check(work, ff, model, name):
     rec = skillenv.read_json(os.path.join(work, 'segments.json'))
     if not rec or not os.path.isfile(rec.get('edit', '')):
@@ -75,6 +93,10 @@ def check(work, ff, model, name):
             print(f'  cuts at {times}\n  look at: {sheet}')
         else:
             problems.append('could not pull the frames at the cuts')
+
+    wrong = fps_problem(fps, edit, (skillenv.read_json(os.path.join(work, 'source.json'), {}) or {}).get('clip', ''))
+    if wrong:
+        problems.append(wrong)
 
     units = voices.units_from(skillenv.read_json(os.path.join(work, 'voices.json'), {}))
     for s in segs:

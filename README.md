@@ -10,8 +10,8 @@ Point it at a folder of raw clips, type `/video-edit`, and Claude cuts every cli
 1. Removes the gym noise from each clip's audio (optional voice isolator), so everything after works from clean sound.
 2. Transcribes every clip and marks each line as the loud voice on the mic or the quiet prompt, by loudness.
 3. Claude reads the transcripts, works out the script and keeps the last clean take of every line.
-4. Cuts each clip straight from the original, at its own size and frame rate, with no dead air between lines.
-5. Checks every finished edit: frames at each cut, the words of the edit against the script, and any quiet voice or long silence left in.
+4. Cuts each clip straight from the original, at its own size and its own frame rate (measured, never guessed from the header), with no dead air between lines.
+5. Checks every finished edit: frames at each cut, the words of the edit against the script, any quiet voice or long silence left in, and that its frame rate is the clip's.
 6. Saves each edit as `<clip> - Edit.mp4` under `Edits/`, in the same folders as the source. The raw clips are never changed.
 
 ```
@@ -90,6 +90,7 @@ PY scripts/check_cuts.py "<Edits>"
 PY scripts/listen.py close "<work>/voice.wav" 36.25 36.60        # the sound 10 ms at a time: who is it, where does the word end
 PY scripts/hiss_only.py "<work>" 38.21-38.32                     # the prompt talks under her last "s": keep only the hiss there
 PY scripts/match_edit.py "<Edits>" --from "<old edits folder>"   # recover edl.json from edits made elsewhere
+PY scripts/assemble.py "<Edits>" --same-cuts                     # make the picture again (e.g. at the right frame rate), cuts and sound untouched
 ```
 A segment in `edl.json` can carry `"exact": true` (cut exactly at in/out, the sound stops at `out`) and `"clip": "<another raw clip>"` (a line taken from a different clip, such as a separate "part 2").
 

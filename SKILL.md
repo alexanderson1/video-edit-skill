@@ -40,6 +40,8 @@ Commands: full paths in double quotes, one command per call. In PowerShell put `
 ## Hard rules
 1. Never change, move or delete a raw clip. Everything is written under `Edits/`.
 2. Straight cuts only. Nothing is added to the picture or the sound.
+   The edit plays at the same frame rate as its clip, always: 30 in, 30 out. assemble.py measures the clip's real
+   rate (a header can claim 9 or 27 for footage shot at 30) and prints it; check_cuts.py compares edit and clip.
 3. Only the louder voice stays. No prompt, no chat, no swearing, no fluffed takes.
 4. Prove every edit from the finished file (step 5), every clip of a batch, not just the first.
 5. A clip you are unsure about is reported, not silently skipped or guessed.
@@ -129,6 +131,9 @@ For each edit:
   there before treating it as real.
 - `check:` lines: quiet voice left in, a silence of 0.85 s or more (usually a prompt the transcript missed: find
   it with `listen.py map` on the source and cut around it), or sound near full scale.
+- `check: the edit is N fps but its clip's frames come at M`: the picture has lost or gained frames (choppy). Never
+  send such an edit. `PY SK/scripts/assemble.py "<work>/edl.json" --same-cuts` cuts it again at the clip's rate
+  with exactly the same cuts and sound.
 - Look at `work/<clip>/cut_check.jpg`: each pair is before | after a cut; the "after" frame must be a clean frame
   of the speaker.
 Fix `edl.json`, then `assemble.py "<work>/edl.json"` and check again, until the edit is right.
@@ -160,6 +165,16 @@ Read `references/review-rounds.md` first; in short:
 6. Report spot by spot what was done, and say plainly what could not be done (a script line the speaker never
    said in any take cannot be cut in).
 
+### Edits cut before the frame-rate fix, or by anything else
+Blocks edited earlier can hold edits at the wrong rate (23-29 fps, one at 9, from 30 fps clips). Find and repair
+them without changing a single cut:
+```bash
+PY SK/scripts/check_cuts.py "<EDITS>" --no-text          # lists every edit whose rate is not its clip's
+PY SK/scripts/assemble.py "<EDITS>" --same-cuts          # or name only the flagged work/<clip>/edl.json files
+```
+`--same-cuts` repeats each edit's last cut from `segments.json` (same in/out, same sound), so approved edits stay
+approved; only the picture is made again.
+
 ### Edits that were made elsewhere
 No work folder, only finished edits and the raw clips: run steps 1 and 2 on the raw clips, then
 ```bash
@@ -175,3 +190,4 @@ same order). Cut, check, and go on from there as with any edit.
 - The isolated track is mono and its pauses are almost silent. That is expected.
 - Not a trace of the other voice, and no clipped word endings: the user hears both, at any length and any level.
 - In a review round, only what was named changes.
+- Output frame rate = input frame rate, for every clip. The user saw a 9 fps edit as "very choppy" at once.

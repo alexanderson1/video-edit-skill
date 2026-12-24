@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Step 4: cut each clip down to the segments of its EDL. Straight cuts only: no zoom, crop, captions or effects.
 
-Usage:  PY assemble.py <Edits folder, or edl.json files ...> [--res 1080] [--redo] [--original-audio]
+Usage:  PY assemble.py <Edits folder, or edl.json files ...> [--res 1080] [--redo] [--same-cuts] [--original-audio]
 
 For every work/<clip>/edl.json found it writes "<clip> - Edit.mp4" beside the work folder:
   [{"id": "s1", "in": 12.66, "out": 15.72, "line": "Today we've got RDLs and hamstring curls."}, ...]
@@ -12,7 +12,8 @@ in/out are seconds in the original clip. Segments play in the order listed. Two 
   "clip": "<path>" take this segment from another raw clip (a "part 2" that belongs in this edit). in/out are times
                    in that clip, used exactly as written. Its isolated voice comes from that clip's own work folder.
 
-  * The picture comes from the original, at its own size and frame rate (--res 1080 scales the short side down).
+  * The picture comes from the original, at its own size (--res 1080 scales the short side down) and ALWAYS at its
+    own frame rate: the rate its frames really come at, measured, not the header's average (which can be wrong).
     iPhone clips stored sideways with a rotation flag come out upright.
   * The sound is the isolated voice (work/<clip>/voice.wav) when isolate.py made one, else the original audio.
     --original-audio forces the original.
@@ -22,6 +23,9 @@ in/out are seconds in the original clip. Segments play in the order listed. Two 
     sound is that long too, so it really ends up to half a frame before or after `out`, unless it is "exact".
 Writes work/<clip>/segments.json: the in/out actually used and each segment's first frame in the edit.
 A clip that already has an edit is skipped unless --redo. The originals are only read.
+--same-cuts cuts every existing edit again exactly as it was last cut (the in/out and the sound recorded in
+segments.json, not edl.json): for an edit whose cuts are approved but whose picture has to be made again, such as
+one that check_cuts.py reports at a different frame rate from its clip.
 """
 import argparse
 import math
@@ -136,15 +140,34 @@ def other_clip(seg, work, isolated, fp, W, H):
     return c, v, None
 
 
+def same_cuts(rec):
+    """segments.json of the last cut -> an edit list that repeats it: every segment exact, ending where its sound
+    ended then (a normal segment's sound was a whole number of frames at the rate of that cut)."""
+    fps = rec['fps'][0] / rec['fps'][1]
+    edl = []
+    for g in rec['segments']:
+        seg = {k: g[k] for k in ('id', 'line', 'clip', 'voice') if k in g}
+        was_exact = g.get('exact') or g.get('clip')
+        seg.update({'in': g['in'], 'out': g['out'] if was_exact else round(g['in'] + g['frames'] / fps, 4), 'exact': True})
+        edl.append(seg)
+    return edl
+
+
 def frames(fp, f):
     out = subprocess.run([fp, '-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_packets',
                           '-of', 'csv=p=0', f], **skillenv.TEXT).stdout.strip().split(',')[0]
     return int(out) if out.isdigit() else 0
 
 
-def assemble(work, ff, fp, res, original_audio):
+def assemble(work, ff, fp, res, original_audio, same=False):
     src = skillenv.read_json(os.path.join(work, 'source.json'))
     edl = skillenv.read_json(os.path.join(work, 'edl.json'))
+    if same:
+        last = skillenv.read_json(os.path.join(work, 'segments.json'))
+        if not last or not last.get('segments'):
+            print(f'FAILED {work}: --same-cuts needs the segments.json of an earlier cut')
+            return False
+        edl, original_audio = same_cuts(last), original_audio or not last.get('isolated_audio', True)
     if not src or not os.path.isfile(src.get('clip', '')):
         print(f'FAILED {work}: source.json is missing or the original clip is not there (run ingest.py)')
         return False
@@ -233,20 +256,23 @@ def main():
     ap.add_argument('inputs', nargs='+', help='an Edits folder (every edl.json under it), or edl.json files')
     ap.add_argument('--res', type=int, metavar='P', help='output size, e.g. 1080 for 1080p (default: same as the clip)')
     ap.add_argument('--redo', action='store_true', help='cut again clips that already have an edit')
+    ap.add_argument('--same-cuts', action='store_true',
+                    help='cut existing edits again with exactly the cuts and sound of their last cut (implies --redo)')
     ap.add_argument('--original-audio', action='store_true', help='keep the original sound even when voice.wav exists')
     a = ap.parse_args()
-    works = skillenv.find_work(a.inputs, 'edl.json')
+    works = skillenv.find_work(a.inputs, 'segments.json' if a.same_cuts else 'edl.json')
     if not works:
-        raise SystemExit('No edl.json found there. Write work/<clip>/edl.json first.')
+        raise SystemExit('No finished edits found there (no segments.json).' if a.same_cuts
+                         else 'No edl.json found there. Write work/<clip>/edl.json first.')
     ff, fp = skillenv.tool('ffmpeg'), skillenv.tool('ffprobe')
     done = failed = skipped = 0
     for w in works:
         src = skillenv.read_json(os.path.join(w, 'source.json'), {})
         named = any(os.path.isfile(skillenv.path_arg(x)) for x in a.inputs)   # an edl.json given by name is always cut
-        if not a.redo and not named and os.path.isfile(src.get('edit', '')):
+        if not (a.redo or a.same_cuts) and not named and os.path.isfile(src.get('edit', '')):
             skipped += 1
             continue
-        if assemble(w, ff, fp, a.res, a.original_audio):
+        if assemble(w, ff, fp, a.res, a.original_audio, a.same_cuts):
             done += 1
         else:
             failed += 1

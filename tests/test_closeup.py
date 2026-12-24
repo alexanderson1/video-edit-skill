@@ -119,6 +119,45 @@ class RealFrameRate(unittest.TestCase):
         self.assertEqual(assemble.pick_fps('2705/100', 0.0), (27, 1))
 
 
+class SameCuts(unittest.TestCase):
+    LAST = {'fps': [27, 1], 'isolated_audio': True, 'segments': [
+        {'id': 's1', 'in': 3.56, 'out': 5.36, 'asked_in': 3.5, 'asked_out': 5.3, 'line': 'Full body today.', 'frame': 0, 'frames': 49},
+        {'id': 's2', 'in': 7.93, 'out': 9.444, 'exact': True, 'line': 'RPE six.', 'frame': 49, 'frames': 41},
+        {'id': 's3', 'in': 19.8, 'out': 23.07, 'clip': '/raw/day_3_part2.mov', 'line': 'Part two.', 'frame': 90, 'frames': 89}]}
+
+    def test_every_segment_ends_where_its_sound_ended(self):
+        edl = assemble.same_cuts(self.LAST)
+        self.assertEqual([g['id'] for g in edl], ['s1', 's2', 's3'])
+        self.assertTrue(all(g['exact'] for g in edl))
+        self.assertAlmostEqual(edl[0]['out'], 3.56 + 49 / 27, places=3)    # a normal segment: whole frames of the old rate
+        self.assertEqual(edl[1]['out'], 9.444)                              # an exact one: as written
+        self.assertEqual((edl[2]['out'], edl[2]['clip']), (23.07, '/raw/day_3_part2.mov'))
+        self.assertEqual(edl[0]['line'], 'Full body today.')
+
+    def test_the_sound_is_as_long_at_the_new_rate(self):
+        for g in assemble.same_cuts(self.LAST):
+            n, d, af = assemble.seg_plan(g['in'], g['out'], 30.0, True)
+            self.assertIn(f"atrim=end={g['out'] - g['in']:.6f}", af)
+            self.assertLess(abs(d - (g['out'] - g['in'])), 1 / 30 + 1e-3)
+
+    def test_cutting_the_same_cuts_twice_changes_nothing(self):
+        once = assemble.same_cuts(self.LAST)
+        again = {'fps': [30, 1], 'segments': [dict(g, frame=0, frames=assemble.seg_plan(g['in'], g['out'], 30.0, True)[0])
+                                               for g in once]}
+        self.assertEqual(assemble.same_cuts(again), once)
+
+
+class EditRateIsTheClipRate(unittest.TestCase):
+    def test_what_counts_as_a_different_rate(self):
+        import check_cuts
+        self.assertTrue(check_cuts.rate_differs(9.0, 30.0))
+        self.assertTrue(check_cuts.rate_differs(27.0, 30.0))
+        self.assertTrue(check_cuts.rate_differs(29.0, 30.0))
+        self.assertFalse(check_cuts.rate_differs(29.97, 30.0))
+        self.assertFalse(check_cuts.rate_differs(23.976, 24.0))
+        self.assertFalse(check_cuts.rate_differs(30.0, 0.0))      # the clip could not be read: nothing to compare
+
+
 @unittest.skipIf(np is None, 'numpy is not installed')
 class MatchOldEdit(unittest.TestCase):
     def clip(self):
