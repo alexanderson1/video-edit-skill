@@ -50,6 +50,40 @@ def nice_fps(text):
     return best if abs(best[0] / best[1] - v) / v < 0.01 else (max(1, round(v)), 1)
 
 
+def real_fps(fp, f, seconds=20):
+    """Frames per second as the frames of the first 20 s are actually spaced (the middle gap between one frame and
+    the next), or 0 when that cannot be read. The header's average can be far off: a clip trimmed on the phone, or
+    with one frame held for a long time, reports 8.5 or 27 for footage shot at 30."""
+    out = subprocess.run([fp, '-v', 'error', '-select_streams', 'v:0', '-read_intervals', f'%+{seconds}',
+                          '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', f], **skillenv.TEXT).stdout
+    return fps_from_times(out.split())
+
+
+def fps_from_times(texts):
+    times = []
+    for t in texts:
+        try:
+            times.append(float(t.strip().strip(',')))
+        except ValueError:
+            pass
+    times.sort()
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b - a > 1e-6)
+    if len(gaps) < 10:
+        return 0.0
+    return 1.0 / gaps[len(gaps) // 2]
+
+
+def pick_fps(avg_text, real):
+    """The header's average rate when it is a standard rate and the frames really come at that pace; else the pace
+    they really come at, as the nearest standard rate. A wrong rate drops frames: 9 fps from 30 is a slideshow."""
+    by_header = nice_fps(avg_text)
+    if real <= 0:
+        return by_header
+    if by_header in COMMON_FPS and abs(by_header[0] / by_header[1] - real) / real < 0.03:
+        return by_header
+    return nice_fps(f'{real:.4f}/1')
+
+
 def video_info(fp, f):
     """-> (upright width, upright height, (fps num, fps den)). ffmpeg turns a clip with a rotation flag upright
     when decoding, so width and height are swapped for 90 / 270."""
@@ -63,7 +97,7 @@ def video_info(fp, f):
             w, h = h, w
     except ValueError:
         pass
-    return w, h, nice_fps(out[2] if len(out) > 2 else '')
+    return w, h, pick_fps(out[2] if len(out) > 2 else '', real_fps(fp, f))
 
 
 def seg_plan(s, e, fps, exact):
@@ -73,7 +107,7 @@ def seg_plan(s, e, fps, exact):
     the next whole frame and the rest of that frame is silent. Either way sound and picture are equally long."""
     length = e - s
     if exact:
-        n = max(1, math.ceil(length * fps - 1e-3))
+        n = max(1, math.ceil(length * fps - 0.02))     # an `out` a hair past a frame edge does not cost a whole frame
         d = n / fps
         return n, d, (f'atrim=end={length:.6f},afade=t=in:d=0.02,afade=t=out:st={max(0.0, length - 0.03):.4f}:d=0.03,'
                       f'apad,atrim=end={d:.6f}')

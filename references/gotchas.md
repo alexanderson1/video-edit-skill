@@ -59,6 +59,10 @@
 - Phones record at a slightly variable rate (29.97-30.0). assemble.py snaps to the nearest standard rate and
   makes every segment a whole number of frames, with exactly that much sound, so picture and sound stay together
   across any number of cuts.
+- A clip's header can give a wrong average frame rate: 8.5 or 27 for footage shot at 30 (trimmed on the phone, or
+  one frame held for a long time). Cutting at that rate drops frames; at 9 fps the edit is a slideshow, at 27 it
+  just looks slightly off. assemble.py measures how the frames are really spaced and prints the rate it uses on the
+  clip's first line: if that is not 24, 25, 30, 50 or 60 (or their 1000/1001 forms), look before sending the edit.
 - Only frames pulled from the finished file prove a cut (check_cuts.py).
 
 ## Machine

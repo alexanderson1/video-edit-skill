@@ -89,6 +89,36 @@ class ExactCuts(unittest.TestCase):
         self.assertEqual(assemble.seg_plan(5.0, 5.001, 30.0, False)[0], 1)
 
 
+class RealFrameRate(unittest.TestCase):
+    def times(self, fps, seconds=20, held=None):
+        t = [i / fps for i in range(int(seconds * fps))]
+        return [f'{x:.6f}' for x in t] + ([f'{held:.6f}'] if held else [])
+
+    def test_the_pace_of_the_frames_not_the_header_average(self):
+        # shot at 30, but the header says 8.54 (one frame held for minutes) or 27.05 (trimmed on the phone)
+        real = assemble.fps_from_times(self.times(30, held=358.0))
+        self.assertAlmostEqual(real, 30.0, delta=0.05)
+        self.assertEqual(assemble.pick_fps('52440/6143', real), (30, 1))
+        self.assertEqual(assemble.pick_fps('2705/100', real), (30, 1))
+        self.assertEqual(assemble.pick_fps('24/1', real), (30, 1))      # a header that is a standard rate, and wrong
+
+    def test_a_header_that_is_right_is_kept(self):
+        self.assertEqual(assemble.pick_fps('30000/1001', assemble.fps_from_times(self.times(29.97))), (30000, 1001))
+        self.assertEqual(assemble.pick_fps('2997/100', 30.0), (30000, 1001))    # 29.97 and 30 are told apart by the header
+        self.assertEqual(assemble.pick_fps('24000/1001', assemble.fps_from_times(self.times(23.976))), (24000, 1001))
+        self.assertEqual(assemble.pick_fps('60/1', 60.0), (60, 1))
+
+    def test_frames_out_of_order_and_unreadable_lines(self):
+        t = self.times(30, seconds=2)
+        mixed = t[1::2] + t[0::2] + ['N/A', '']          # packets come in decode order, not display order
+        self.assertAlmostEqual(assemble.fps_from_times(mixed), 30.0, delta=0.05)
+
+    def test_without_readable_times_the_header_decides(self):
+        self.assertEqual(assemble.fps_from_times(['N/A'] * 50), 0.0)
+        self.assertEqual(assemble.pick_fps('30/1', 0.0), (30, 1))
+        self.assertEqual(assemble.pick_fps('2705/100', 0.0), (27, 1))
+
+
 @unittest.skipIf(np is None, 'numpy is not installed')
 class MatchOldEdit(unittest.TestCase):
     def clip(self):
