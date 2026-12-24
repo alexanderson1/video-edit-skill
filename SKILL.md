@@ -69,10 +69,12 @@ on a big folder. It prints one line per clip with the proposed in / out and `che
 A clip already measured is skipped. Footage re-uploaded under the same names needs `--redo`.
 
 How it decides: movement is how much of the picture changes from one tenth of a second to the next. A stretch of
-movement is REPEATING when its poses come back at least a second later (a rep looks like the other reps) and
-"other" when they do not (walking to the camera happens once). The proposal is the longest run of repeating
-movement, from where its first rep starts moving to where its last one comes to rest, plus the lead and tail
-(0.5 s each, less where other movement is closer than that).
+movement is REPEATING when its poses come back between one and eight seconds away (a rep looks like the reps
+around it), it matches them as closely as they match each other, and it travels as far as they do. It is "other"
+when its poses do not come back (walking to the camera happens once) and "small" when it barely leaves where it
+started (a step, a fidget). The proposal is the longest run of repeating movement, from where its first rep starts
+moving to where its last one comes to rest, plus the lead and tail (0.5 s each, less where other movement is
+closer than that). Every `check:` line names a place to look at; none of them is a verdict.
 
 ### 2. Look at every clip and decide
 For each clip open `sheet.jpg`, then `ends.jpg`, with `moves.txt` beside them, and answer four questions:

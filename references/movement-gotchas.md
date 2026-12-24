@@ -17,6 +17,15 @@
   reps match each other much more closely; a piece that only matches roughly is left out and reported as
   `it looks only roughly like the reps`. Look at each of those: a first rep done differently (from the floor, with
   a pause, slower) can land there too.
+- **Picking the bar up before the set and putting it down after it mirror each other.** IMG_6966 (bent-over row):
+  bend, grip, stand up with the bar at the start; lower it, let go, stand up at the end. Matched across the whole
+  clip those count as "repeating" and the proposal ran on to the last picture. Poses are therefore matched only
+  one to eight seconds away. A set shorter than that (three quick reps) can still pull its pick-up and put-down
+  in: look at both ends.
+- **The last rep running straight on into the put-down**, with no pause to split at, used to count as one long
+  repeating piece. A piece is now cut where repeating movement turns into other movement, and `moves.txt` says
+  `the last rep runs straight into other movement`. Place that cut by eye: the proposal has no tail there, and
+  the last rep's return must be complete before it.
 - **A movement done once that goes down and comes back** (bending to pick up dumbbells and standing up) has poses
   that come back, like one rep. If it touches the set it is kept with it: look at the start.
 - **Unracking and re-racking.** On the incline press (IMG_6972) the lift-off and the re-rack match the reps only
