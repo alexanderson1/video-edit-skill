@@ -1,7 +1,23 @@
 # Movement-trim gotchas (each one came up on the first folder)
 
 ## Where the proposal goes wrong
-- **A camera that is moved during the set hides reps, with no warning.** IMG_6998 (seated cable row): the phone
+- **The first rep from a dead stop is often not marked as a rep.** Its first half (the first pull, the first
+  curl up, the first descent) matches the later reps less closely than they match each other, so it was marked
+  "other movement" on about half of the first folder and the proposal started at the far end of rep 1, with the
+  bar already at the chest (IMG_6991, 6983, 6989, 7003, 7004). The proposal now reaches over movement that runs
+  straight into the set and travels as far as a rep, which fixed seven of those clips, but the same reach takes in
+  a pick-up or a put-down that happens to travel as far (IMG_6974: dumbbells lifted to the shoulders; IMG_6979,
+  IMG_6997: the put-down). Scored against the trims decided by eye on the first folder (44 clips), the proposal
+  was within 0.6 s at both ends on 16, started more than 0.6 s too late on 12 and ended too early on 1. So: the
+  first rep and the last one are always checked on `ends.jpg`, whatever the notes say.
+- **A slow first rep, or a pause after the first reps, splits the set.** IMG_6987 (cable lateral raise): two
+  raises, a 0.9 s pause, seven more; the first two did not match the rest and were left red. IMG_6968 (EZ-bar
+  curl): the first two curls measured half the travel of the others (a wall screen changes behind him) and were
+  marked "small". IMG_6995 (triceps pushdown): only the forearms move, 1-3% of the picture, and nine of eleven
+  reps were marked "other". None of these has a camera move to explain it. Count the reps on the sheet.
+- **A camera that is moved during the set hides reps, with no warning.** The user moves the camera to adjust it,
+  and the trim starts after that (SKILL.md, "What counts as the movement"), so the proposal's later start is often
+  right in the end, but it must still be found on the sheet. IMG_6998 (seated cable row): the phone
   was nudged twice in the first 8 seconds. Poses are matched picture against picture, so nothing before a nudge
   matches anything after it: three real reps were marked "other movement" and the proposal started at 14.3 s
   instead of 4.0 s. The only sign in `moves.txt` was a run of "other movement" lines travelling 45-53% of the
@@ -31,8 +47,8 @@
 - **Unracking and re-racking.** On the incline press (IMG_6972) the lift-off and the re-rack match the reps only
   roughly, so the proposal starts after the lift-off, with the bar already over the chest and no pause before the
   first descent. The trim kept the lift-off and re-rack on purpose (`set --in 19.3 --out 37.0`).
-- **Two takes.** A short first attempt, a reset, then the full set. Both show as repeating movement; the proposal
-  takes the longer and prints `repeating movement also at ...`. `check` keeps printing it for the finished trim:
+- **Two attempts.** A short first attempt (or one rep), a reset, then the full set. The longest one is kept. Both
+  show as repeating movement; the proposal takes the longer and prints `repeating movement also at ...`. `check` keeps printing it for the finished trim:
   that line is expected there, and goes in the report.
 - **One rep, a hold, a carry, a stretch.** Nothing repeats, so there is no set to find: the proposal is first
   movement to last movement and says so. Decide from the sheet.

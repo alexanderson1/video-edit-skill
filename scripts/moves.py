@@ -56,10 +56,13 @@ JOIN = 2          # stretches of movement this many pictures apart are one stret
 APART = 1.0       # a pose "comes back" when a picture at least this many seconds away shows it again ...
 WITHIN = 8.0      # ... and at most this many: reps repeat soon, a pick-up and a put-down are a whole set apart
 SAME = (1.0, 1.5)  # ... within (this x the movement at that moment) + this, in % of the picture
+BIG = 1.5         # ... and other movement that travels over this many times that distance is not a rep either
 TIGHT = 1.6       # a piece whose poses come back this much less closely than the usual rep's is not a rep
 SMALL = 0.7       # repeating movement that travels under this share of the usual rep's distance is a fidget or
 #                   a step: the reps of one set all travel nearly the same distance (within a tenth, measured)
 DEEP = 0.35       # a dip to this share of the movement on both sides of it separates two pieces
+PAUSE_N = 0.0     # movement that travels like a rep joins the set next to it across a pause up to this long (s)
+PAUSE_F = 0.5     # ... and small repeating movement across a pause up to this long
 BREAK = 1.0       # this many seconds of other movement end a set
 REST = 8.0        # so does this long a rest between reps
 LEAD, TAIL = 0.5, 0.5   # seconds kept before the first rep starts moving / after the last one comes to rest
@@ -204,10 +207,10 @@ def pieces_of(moved, near, sm, fps=FPS, start=START, low=LOW):
     local = np.array([moved[max(0, i - 1):i + 2].max() for i in range(n)])
     back = near <= SAME[0] * local + SAME[1]
     out = []
-    for a, b in stretches(moved, start, low):
+    for run, (a, b) in enumerate(stretches(moved, start, low)):
         for lo, hi in split_at_pauses(moved, a, b, start):
             for x, y, comes_back in split_at_change(back, lo, hi, fps):
-                out.append({'a': int(x), 'b': int(y), 'kind': 'R' if comes_back else 'N',
+                out.append({'a': int(x), 'b': int(y), 'kind': 'R' if comes_back else 'N', 'run': run,
                             'peak': float(moved[x:y].max()), 'far': far(sm, x, y),
                             'match': float(np.median(near[x:y]))})
     # a rep matches the other reps closely; a step or a shuffle only comes back roughly (it looks like "standing")
@@ -221,14 +224,64 @@ def pieces_of(moved, near, sm, fps=FPS, start=START, low=LOW):
     if reps:
         usual = reps[int(0.8 * (len(reps) - 1))]
         for p in out:
+            p['size'] = round(p['far'] / usual, 2) if usual > 0 else 0.0      # travel against the usual rep's
             if p['kind'] == 'R' and p['far'] < SMALL * usual:
                 p['kind'] = 'f'
     return out
 
 
+def rep_sized(p):
+    """A piece that is not marked as a rep but travels like one. The first rep from a dead stop (arms fully long,
+    bar on the floor) matches the later reps less closely than they match each other, so it can be marked 'loose'
+    or 'other'; a step or a shuffle marked the same way travels much less, a walk to the camera much more."""
+    size = p.get('size')
+    if size is None or p['kind'] != 'N':
+        return False
+    return size >= SMALL if p.get('loose') else SMALL <= size <= BIG
+
+
+def grow(s, pieces, fps=FPS):
+    """Let a set reach over movement that runs straight into its first rep or out of its last one, with no
+    stillness between (the same stretch of movement): small movement that touches it, and rep-sized movement that
+    was not marked as a rep (see rep_sized). One short piece of other movement in between (the turn at the end of
+    a half rep, under half a second) does not stop it. What was taken in is listed in s['joined']."""
+    order = sorted(pieces, key=lambda p: p['a'])
+
+    def run_at(edge, first):
+        inside = [p for p in order if p['a'] >= s['a'] and p['b'] <= s['b']]
+        return (inside[0] if first else inside[-1]).get('run') if inside else None
+
+    for first in (True, False):
+        while True:
+            side = [p for p in order if p['b'] <= s['a']] if first else [p for p in order if p['a'] >= s['b']]
+            if not side:
+                break
+            near_one = side[-1] if first else side[0]
+            run = run_at(s, first)
+            gap = (s['a'] - near_one['b'] if first else near_one['a'] - s['b']) / fps
+            same = near_one.get('run') == run
+            take = None
+            if near_one['kind'] == 'f' and gap <= PAUSE_F:
+                take = [near_one]
+            elif (same or gap <= PAUSE_N) and rep_sized(near_one):
+                take = [near_one]
+            elif (same and near_one['kind'] == 'N' and near_one['b'] - near_one['a'] < 0.5 * fps
+                  and len(side) > 1):
+                beyond = side[-2] if first else side[1]
+                if beyond.get('run') == run and rep_sized(beyond):
+                    take = [near_one, beyond]
+            if not take:
+                break
+            for p in take:
+                s['a'], s['b'] = min(s['a'], p['a']), max(s['b'], p['b'])
+                p['joined'] = True
+            s['joined'].append({'end': 'start' if first else 'end', 'a': min(p['a'] for p in take),
+                                'b': max(p['b'] for p in take), 'small': take[0]['kind'] == 'f'})
+
+
 def sets_of(pieces, fps=FPS):
     """Runs of reps: repeating pieces with nothing between them but stillness, small movement and short other
-    movement. Small movement that touches the first or last rep (no pause between) is kept with it.
+    movement. Movement that runs straight into the first rep or out of the last one is kept with it (see grow).
     -> [{'a', 'b', 'seconds' of repeating movement, 'pieces', 'joined'}], the longest first."""
     sets, cur, other = [], None, 0
     for p in pieces:
@@ -252,16 +305,7 @@ def sets_of(pieces, fps=FPS):
     if cur:
         sets.append(cur)
     for s in sets:
-        grew = True
-        while grew:
-            grew = False
-            for p in pieces:
-                if p['kind'] == 'f' and p['b'] == s['a']:
-                    s['a'], grew = p['a'], True
-                    s['joined'].append('start')
-                elif p['kind'] == 'f' and p['a'] == s['b']:
-                    s['b'], grew = p['b'], True
-                    s['joined'].append('end')
+        grow(s, pieces, fps)
     return sorted(sets, key=lambda s: -s['seconds'])
 
 
@@ -293,9 +337,11 @@ def propose(moved, near, sm, dur, lead=LEAD, tail=TAIL, fps=FPS):
     if sets:
         best = sets[0]
         a, b = best['a'], best['b']
-        for end in sorted(set(best['joined'])):
-            notes.append(f'small movement runs straight into the {"first" if end == "start" else "last"} rep and is kept '
-                         f'with it: look at the {end}')
+        for j in best['joined']:
+            where, rep = ('into the first', 'start') if j['end'] == 'start' else ('out of the last', 'end')
+            what = ('small movement' if j['small'] else 'movement that looks only roughly like the reps but travels as far')
+            notes.append(f"{what} at {t_start(j['a'], fps):.1f}-{t_end(j['b'], fps):.1f} s runs straight {where} rep and is "
+                         f"kept with it (a rep done a little differently, or setting up?): look at the {rep}")
         for s in sets[1:]:
             if s['seconds'] >= 1.5:
                 notes.append(f"repeating movement also at {t_start(s['a'], fps):.1f}-{t_end(s['b'], fps):.1f} s "

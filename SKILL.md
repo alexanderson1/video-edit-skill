@@ -74,7 +74,10 @@ around it), it matches them as closely as they match each other, and it travels 
 when its poses do not come back (walking to the camera happens once) and "small" when it barely leaves where it
 started (a step, a fidget). The proposal is the longest run of repeating movement, from where its first rep starts
 moving to where its last one comes to rest, plus the lead and tail (0.5 s each, less where other movement is
-closer than that). Every `check:` line names a place to look at; none of them is a verdict.
+closer than that). Movement that runs straight into the first rep or out of the last one and travels as far as a
+rep is kept with the set and named in a note: it is either a rep done a little differently (the first one, from a
+dead stop) or the pick-up / put-down, and only the pictures tell which. Every `check:` line names a place to look
+at; none of them is a verdict.
 
 ### 2. Look at every clip and decide
 For each clip open `sheet.jpg`, then `ends.jpg`, with `moves.txt` beside them, and answer four questions:
@@ -104,15 +107,17 @@ What counts as the movement (the defaults; the user may change them after the te
   back in is not kept.
 - **Lowering the weights to the floor or letting go of a handle** after the last rep is dead space, unless it is
   one unbroken motion with the last rep's return.
-- **Two takes in one clip** (a short attempt, then he resets and does the set again): keep the last complete set
-  and report the other. Never join two takes, and never keep the fuss between them.
+- **Two attempts in one clip** (a rep or a short attempt, a reset, then the set): keep the longest one and report
+  the other (the user's rule, 2026-12-24). Never join two attempts, and never keep the fuss between them.
 - **A rest inside the set** stays in. Nothing is cut from the middle, however long the pause.
 - **The clip starts or ends in the middle of a rep**: keep right up to that edge of the clip and report it.
 - **One rep, a hold, or a flow with no repeats** (`no repeating movement found`): the proposal is only first
   movement to last movement. Decide from the sheet: from settled in the start position to settled at the finish.
 - **Nearly empty or a false start** (a second or two, nothing done): do not edit it; report it.
-- **The camera is moved during the set**: the reps before and after it will not match and the proposal usually
-  keeps only one side. Keep every rep of the set anyway and report the camera move; the user decides.
+- **The camera moves near the start**: that is the user adjusting it. Start after the camera has settled, and
+  count the next rep as the first one, even though reps were done before it (the user's rule, 2026-12-24). Start
+  on the settled start position before that rep, not partway through the rep the camera move ended in. Report it
+  in one line. A camera move in the middle or at the end of a set has not come up: keep every rep and ask.
 
 ### 3. Record the trim
 ```bash
@@ -150,7 +155,7 @@ Fix with `moves.py set "<work>" --in ... --out ...`, then `moves.py cut "<work>/
 
 ### 6. Report
 For the test clips: the full path of each edit, its length against the original, what was trimmed off each end
-and why it ends where it does, and every judgement call (which take, a camera move, unracking kept). Then ask
+and why it ends where it does, and every judgement call (which attempt, a camera move, unracking kept). Then ask
 whether to cut the rest.
 
 For a batch: how many were trimmed and where they are, and only the clips that need the user's eye and why (two
@@ -170,5 +175,6 @@ gap in the numbering).
 - Trim only: one piece per clip, the clip's own pictures, timing, size, shape and sound.
 - Half a second of stillness before the first rep and after the last one, where the clip has it.
 - Someone looks at every sheet. The proposal is a guide, not the decision.
-- The last complete set wins when a clip holds two takes.
+- The longest attempt wins when a clip holds two.
+- A trim starts after the user has finished adjusting the camera.
 - When unsure, keep more: dead air costs nothing under a voiceover, a clipped rep cannot be fixed by it.
